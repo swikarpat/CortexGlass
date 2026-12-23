@@ -103,10 +103,17 @@ class DraggableWKWebView: WKWebView {
 }
 
 // ============================================================================
-// 3. High-Speed Gemini REST Engine (Sub-2s Streaming with thinkingBudget: 0)
+// 3. Direct Gemini REST Engine (SSE Streaming, Multi-Turn, Multimodal)
 // ============================================================================
+struct ConversationTurn: Sendable {
+    let role: String // "user" or "model"
+    let text: String
+}
+
 class GeminiRESTEngine {
     static let shared = GeminiRESTEngine()
+    static let defaultModel = "gemini-helium"
+    static let defaultThinkingLevel = "LOW"
     private var activeTask: Task<Void, Never>?
 
     func resolveAPIKey() -> String? {
@@ -120,13 +127,43 @@ class GeminiRESTEngine {
         return nil
     }
 
+    static func resolvedPreferredModel() -> String {
+        if let env = ProcessInfo.processInfo.environment["GEMINI_MODEL"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !env.isEmpty {
+            return env
+        }
+        return defaultModel
+    }
+
+    static func resolvedThinkingLevel() -> String {
+        let valid: Set<String> = ["MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH"]
+        if let env = ProcessInfo.processInfo.environment["GEMINI_THINKING_LEVEL"]?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
+           valid.contains(env) {
+            return env
+        }
+        return defaultThinkingLevel
+    }
+
+    static func normalizedThinkingLevel(for model: String) -> String {
+        let level = resolvedThinkingLevel()
+        // Gemini 3.x Flash models support LOW, MEDIUM, HIGH (not MINIMAL / XHIGH)
+        if model.hasPrefix("gemini-3") || model == "gemini-flash-latest" {
+            if level == "MINIMAL" { return "LOW" }
+            if level == "XHIGH" { return "HIGH" }
+        }
+        return level
+    }
+
     func cancel() {
         activeTask?.cancel()
         activeTask = nil
     }
 
     func streamCompletion(
-        prompt: String,
+        systemInstruction: String,
+        history: [ConversationTurn],
+        userText: String,
+        imageData: Data?,
         startTime: Date,
         onFirstToken: @escaping @MainActor (Double) -> Void,
         onToken: @escaping @MainActor (String) -> Void,
@@ -142,22 +179,33 @@ class GeminiRESTEngine {
             return
         }
 
+        let capturedSystem = systemInstruction
+        let capturedHistory = history
+        let capturedUserText = userText
+        let capturedImageData = imageData
+
         activeTask = Task.detached(priority: .userInitiated) {
-            let preferredModel = ProcessInfo.processInfo.environment["GEMINI_MODEL"] ?? "gemini-3.8-flash"
+            let preferredModel = GeminiRESTEngine.resolvedPreferredModel()
             var candidateModels = [preferredModel]
-            for fallback in ["gemini-3-flash-preview", "gemini-2.5-flash", "gemini-flash-latest"] {
+            for fallback in ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash-preview", "gemini-flash-latest"] {
                 if !candidateModels.contains(fallback) { candidateModels.append(fallback) }
             }
             var lastErrorMsg = "Failed to connect"
 
-            // Thinking Budget: "Low" thinking is 512 tokens (~2.2s TTFT with concise CoT reasoning).
-            // Can be overridden via GEMINI_THINKING_BUDGET=0 for instantaneous sub-second TTFT (~0.97s).
-            let thinkingBudget: Int = {
-                if let envStr = ProcessInfo.processInfo.environment["GEMINI_THINKING_BUDGET"], let val = Int(envStr) {
-                    return val
-                }
-                return 512 // Default: Low thinking (512 tokens)
-            }()
+            // Build multi-turn contents once; attach current screenshot only to the latest user turn.
+            var contents: [[String: Any]] = capturedHistory.map { turn in
+                ["role": turn.role, "parts": [["text": turn.text]]]
+            }
+            var currentParts: [[String: Any]] = [["text": capturedUserText]]
+            if let imgData = capturedImageData, !imgData.isEmpty {
+                currentParts.append([
+                    "inlineData": [
+                        "mimeType": "image/jpeg",
+                        "data": imgData.base64EncodedString()
+                    ]
+                ])
+            }
+            contents.append(["role": "user", "parts": currentParts])
 
             for model in candidateModels {
                 if Task.isCancelled { return }
@@ -165,20 +213,33 @@ class GeminiRESTEngine {
                 var request = URLRequest(url: url)
                 request.httpMethod = "POST"
                 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                request.timeoutInterval = 6.0
+                request.timeoutInterval = 15.0
 
                 var genConfig: [String: Any] = [
                     "temperature": 0.1,
-                    "maxOutputTokens": 2048
+                    "maxOutputTokens": 4096
                 ]
-                if thinkingBudget >= 0 {
-                    genConfig["thinkingConfig"] = ["thinkingBudget": thinkingBudget]
+
+                let modelLabel: String
+                if model.hasPrefix("gemini-2.5") {
+                    let budget = Int(ProcessInfo.processInfo.environment["GEMINI_THINKING_BUDGET"] ?? "512") ?? 512
+                    if budget >= 0 {
+                        genConfig["thinkingConfig"] = ["thinkingBudget": budget]
+                    }
+                    modelLabel = budget > 0 ? "\(model) (budget \(budget))" : model
+                } else {
+                    let level = GeminiRESTEngine.normalizedThinkingLevel(for: model)
+                    genConfig["thinkingConfig"] = ["thinkingLevel": level]
+                    modelLabel = "\(model) (\(level.capitalized) Thinking)"
                 }
 
-                let body: [String: Any] = [
-                    "contents": [["parts": [["text": prompt]]]],
+                var body: [String: Any] = [
+                    "contents": contents,
                     "generationConfig": genConfig
                 ]
+                if !capturedSystem.isEmpty {
+                    body["systemInstruction"] = ["parts": [["text": capturedSystem]]]
+                }
 
                 do {
                     request.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -186,7 +247,13 @@ class GeminiRESTEngine {
                     guard let httpResp = response as? HTTPURLResponse else { continue }
 
                     if httpResp.statusCode != 200 {
-                        let msg = "HTTP \(httpResp.statusCode)"
+                        var errSnippet = ""
+                        for try await line in bytes.lines {
+                            errSnippet += line + " "
+                            if errSnippet.count >= 240 { break }
+                        }
+                        let trimmedErr = String(errSnippet.prefix(240)).trimmingCharacters(in: .whitespacesAndNewlines)
+                        let msg = trimmedErr.isEmpty ? "HTTP \(httpResp.statusCode)" : "HTTP \(httpResp.statusCode): \(trimmedErr)"
                         if httpResp.statusCode == 429 || httpResp.statusCode == 404 || httpResp.statusCode == 503 || httpResp.statusCode == 400 {
                             print("⚠️ Gemini model '\(model)' returned \(msg). Failing over to next candidate...")
                             lastErrorMsg = "\(model): \(msg)"
@@ -202,40 +269,59 @@ class GeminiRESTEngine {
 
                     for try await line in bytes.lines {
                         if Task.isCancelled { return }
-                        if line.hasPrefix("data: ") {
-                            let jsonStr = String(line.dropFirst(6))
-                            if let data = jsonStr.data(using: .utf8),
-                               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                               let candidates = json["candidates"] as? [[String: Any]],
-                               let content = candidates.first?["content"] as? [String: Any],
-                               let parts = content["parts"] as? [[String: Any]],
-                               let text = parts.first?["text"] as? String {
-
-                                if firstTokenTime == nil {
-                                    let ttft = Date().timeIntervalSince(startTime)
-                                    firstTokenTime = ttft
-                                    await MainActor.run { onFirstToken(ttft) }
-                                }
-                                accumulatedText += text
-                                await MainActor.run { onToken(text) }
+                        if line.hasPrefix("data:") {
+                            let jsonStr = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                            guard !jsonStr.isEmpty, jsonStr != "[DONE]",
+                                  let data = jsonStr.data(using: .utf8),
+                                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                                  let candidates = json["candidates"] as? [[String: Any]],
+                                  let content = candidates.first?["content"] as? [String: Any],
+                                  let parts = content["parts"] as? [[String: Any]] else {
+                                continue
                             }
+
+                            // Iterate all parts and skip internal thinking parts ("thought": true)
+                            var chunkText = ""
+                            for part in parts {
+                                if (part["thought"] as? Bool) == true { continue }
+                                if let t = part["text"] as? String {
+                                    chunkText += t
+                                }
+                            }
+                            guard !chunkText.isEmpty else { continue }
+
+                            if firstTokenTime == nil {
+                                let ttft = Date().timeIntervalSince(startTime)
+                                firstTokenTime = ttft
+                                await MainActor.run { onFirstToken(ttft) }
+                            }
+                            accumulatedText += chunkText
+                            let delta = chunkText
+                            await MainActor.run { onToken(delta) }
                         }
+                    }
+
+                    if accumulatedText.isEmpty {
+                        print("⚠️ Gemini model '\(model)' returned empty response. Failing over...")
+                        lastErrorMsg = "\(model): empty response"
+                        continue
                     }
 
                     let totalDuration = Date().timeIntervalSince(startTime)
                     let finalTTFT = firstTokenTime ?? totalDuration
                     let finalAcc = accumulatedText
-                    let finalModel = thinkingBudget > 0 ? "\(model) (Low Thinking)" : model
                     await MainActor.run {
-                        onComplete(finalAcc, finalTTFT, totalDuration, finalModel)
+                        onComplete(finalAcc, finalTTFT, totalDuration, modelLabel)
                     }
                     return
                 } catch {
+                    if Task.isCancelled { return }
                     print("⚠️ Gemini model '\(model)' network error: \(error.localizedDescription). Failing over...")
                     lastErrorMsg = "\(model): \(error.localizedDescription)"
                 }
             }
 
+            if Task.isCancelled { return }
             let finalErr = lastErrorMsg
             await MainActor.run {
                 onError("All Gemini models exhausted: \(finalErr)")
@@ -253,10 +339,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
     var opacity: CGFloat = 1.0
     var questionBuffer = ""
 
-    // High-Resolution Latency Telemetry & Solving State
+    // High-Resolution Latency Telemetry, Multi-Turn History & Streaming State
     var solveStartTime: Date?
     var isSolving: Bool = false
     var streamingBuffer = ""
+    var isAwaitingStreamDOM = false
+    var pendingFinalRender: (() -> Void)?
+    var conversationHistory: [(mode: Mode, turn: ConversationTurn)] = []
+    let maxHistoryTurnsPerMode = 10 // 5 user/model pairs per mode
 
     // 4-Mode Cognitive Routing Engine (Default: Coding / DSA)
     enum Mode {
@@ -359,7 +449,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
         startAudioCapture()
         startScreenWatcher()
         let themeName = AppDelegate.isDaylightTheme() ? "Daylight (Light Glass)" : "Night (Dark Glass)"
-        print("🚀 CortexGlass Online: Direct Gemini REST Engine ACTIVE. Mode: \(currentMode.label)")
+        let activeModel = GeminiRESTEngine.resolvedPreferredModel()
+        print("🚀 CortexGlass Online: Direct Gemini REST Engine ACTIVE (\(activeModel)). Mode: \(currentMode.label)")
         print("🌓 Theme Engine: Synced with MacBook Pro System Appearance & Schedule -> \(themeName)")
         print("🖱️  Mouse Control: Drag top header to move, drag edges to resize, trackpad to scroll (Zero CoderPad Focus Loss)")
         print("⌨️  Hotkeys: Opt+S (Record), Opt+Return (Stop & Solve), Opt+Down/Up (Scroll), Opt+Left/Right (Move), Opt+[/] (Resize), Opt+I (Lock), Opt+O (Quit)")
@@ -399,7 +490,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
         print(panel.isInteractive ? "🖱️ Mouse Control ACTIVE (Zero Focus Theft: CoderPad remains 100% focused)" : "🔒 Locked Stealth Click-Through Active")
     }
 
-    // Option + R : Reset session buffers and clear HUD
+    // Option + R : Reset session buffers, multi-turn history, and clear HUD
     func resetRound() {
         GeminiRESTEngine.shared.cancel()
         questionBuffer = ""
@@ -408,6 +499,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
         solveStartTime = nil
         solveCount = 0
         streamingBuffer = ""
+        isAwaitingStreamDOM = false
+        pendingFinalRender = nil
+        conversationHistory.removeAll()
         audioQueue.sync {
             audioSamples.removeAll()
             preRollBuffer.removeAll()
@@ -419,8 +513,41 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
         try? FileManager.default.removeItem(atPath: "/tmp/cortex_audio_stream.wav")
 
         renderIdleHUD()
-        print("🔄 Session context, audio buffers, and screen caches cleanly purged.")
+        print("🔄 Session context, conversation history, audio buffers, and screen caches cleanly purged.")
         updateBorder()
+    }
+
+    func modeHistory(for mode: Mode) -> [ConversationTurn] {
+        return conversationHistory.filter { $0.mode == mode }.map { $0.turn }
+    }
+
+    func modeSolveCount(for mode: Mode) -> Int {
+        return conversationHistory.filter { $0.mode == mode && $0.turn.role == "user" }.count
+    }
+
+    func appendConversationPair(mode: Mode, userText: String, modelText: String) {
+        conversationHistory.append((mode: mode, turn: ConversationTurn(role: "user", text: userText)))
+        conversationHistory.append((mode: mode, turn: ConversationTurn(role: "model", text: modelText)))
+
+        // Bound history per mode so payloads remain lean across long interviews
+        let modeIndices = conversationHistory.indices.filter { conversationHistory[$0].mode == mode }
+        let overflow = modeIndices.count - maxHistoryTurnsPerMode
+        if overflow > 0 {
+            let removeSet = Set(modeIndices.prefix(overflow))
+            conversationHistory = conversationHistory.enumerated().compactMap { removeSet.contains($0.offset) ? nil : $0.element }
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if isAwaitingStreamDOM {
+            isAwaitingStreamDOM = false
+            if let finalize = pendingFinalRender {
+                pendingFinalRender = nil
+                finalize()
+            } else if !streamingBuffer.isEmpty {
+                setStreamText(streamingBuffer)
+            }
+        }
     }
 
     func loadContextVault() -> String {
@@ -563,34 +690,132 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
     }
 
     // ========================================================================
-    // 6. High-Speed Silent Screen Capture (Apple Vision OCR with Zero Self-Capture)
+    // 6. Multimodal Screen Capture (Layout-Sorted Vision OCR + Downscaled JPEG)
     // ========================================================================
-    private static let hudScrubKeywords = [
+    struct ScreenSnapshot: Sendable {
+        let ocrText: String
+        let jpegData: Data?
+        let lineCount: Int
+    }
+
+    nonisolated private static let hudScrubKeywords = [
         "cortexglass", "spatial hud", "spatialhud", "thought out loud", "what to say aloud", "python implementation", "exact python 3", "time & space complexity",
         "quick operational guide", "direct gemini rest", "opt + s", "opt + return"
     ]
 
-    func captureScreenText() async -> String {
-        guard CGPreflightScreenCaptureAccess() else {
-            print("⚠️ Screen recording permission not yet granted in System Settings.")
-            return ""
+    nonisolated static func encodeResizedJPEG(from cgImage: CGImage, maxLongEdge: CGFloat = 1440, quality: CGFloat = 0.72) -> Data? {
+        let srcW = CGFloat(cgImage.width)
+        let srcH = CGFloat(cgImage.height)
+        guard srcW > 0, srcH > 0 else { return nil }
+
+        let longEdge = max(srcW, srcH)
+        let scale = longEdge > maxLongEdge ? (maxLongEdge / longEdge) : 1.0
+        let dstW = max(1, Int((srcW * scale).rounded()))
+        let dstH = max(1, Int((srcH * scale).rounded()))
+
+        let targetImage: CGImage
+        if scale < 1.0 {
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            guard let ctx = CGContext(
+                data: nil,
+                width: dstW,
+                height: dstH,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return nil }
+            ctx.interpolationQuality = .high
+            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: dstW, height: dstH))
+            guard let scaled = ctx.makeImage() else { return nil }
+            targetImage = scaled
+        } else {
+            targetImage = cgImage
         }
-        do {
-            // Guarantee 100% Zero HUD Self-Capture:
-            // Temporarily set HUD alphaValue = 0 so macOS WindowServer renders ONLY the background/CoderPad
-            let savedAlpha = await MainActor.run { () -> CGFloat in
-                let current = self.panel.alphaValue
-                self.panel.alphaValue = 0
-                return current
+
+        let rep = NSBitmapImageRep(cgImage: targetImage)
+        return rep.representation(using: .jpeg, properties: [.compressionFactor: quality])
+    }
+
+    nonisolated static func formatSortedOCR(results: [VNRecognizedTextObservation]) -> (text: String, lineCount: Int) {
+        let items: [(text: String, box: CGRect)] = results.compactMap { obs in
+            guard let text = obs.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.isEmpty else { return nil }
+            let lower = text.lowercased()
+            if hudScrubKeywords.contains(where: { lower.contains($0) }) { return nil }
+            return (text, obs.boundingBox)
+        }
+        guard !items.isEmpty else { return ("", 0) }
+
+        func formatPane(_ paneItems: [(text: String, box: CGRect)]) -> [String] {
+            guard !paneItems.isEmpty else { return [] }
+            let baseX = paneItems.map { $0.box.minX }.min() ?? 0.0
+            let sortedTopDown = paneItems.sorted { a, b in
+                if abs(a.box.midY - b.box.midY) > 0.012 { return a.box.midY > b.box.midY }
+                return a.box.minX < b.box.minX
             }
 
+            // Group observations sharing the same horizontal row, then emit with relative indentation
+            var rows: [[(text: String, box: CGRect)]] = []
+            for item in sortedTopDown {
+                if let lastRowIdx = rows.indices.last,
+                   let refY = rows[lastRowIdx].first?.box.midY,
+                   abs(refY - item.box.midY) <= 0.012 {
+                    rows[lastRowIdx].append(item)
+                } else {
+                    rows.append([item])
+                }
+            }
+
+            return rows.map { row in
+                let ordered = row.sorted { $0.box.minX < $1.box.minX }
+                let leadX = ordered.first?.box.minX ?? baseX
+                let indentCount = min(24, Int(max(0, (leadX - baseX) / 0.012)))
+                let indent = String(repeating: " ", count: indentCount)
+                return indent + ordered.map { $0.text }.joined(separator: "   ")
+            }
+        }
+
+        // Detect clean 2-column split-pane layouts (e.g., CoderPad / LeetCode)
+        let spanning = items.filter { $0.box.minX < 0.40 && $0.box.maxX > 0.56 }.count
+        let leftItems = items.filter { $0.box.midX < 0.48 }
+        let rightItems = items.filter { $0.box.midX >= 0.48 }
+
+        let lines: [String]
+        if leftItems.count >= 4 && rightItems.count >= 4 && Double(spanning) / Double(items.count) < 0.10 {
+            let leftLines = formatPane(leftItems)
+            let rightLines = formatPane(rightItems)
+            lines = ["[LEFT PANE]"] + leftLines + ["", "[RIGHT PANE]"] + rightLines
+        } else {
+            lines = formatPane(items)
+        }
+
+        let joined = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return (joined, items.count)
+    }
+
+    func captureScreenContext() async -> ScreenSnapshot {
+        guard CGPreflightScreenCaptureAccess() else {
+            print("⚠️ Screen recording permission not yet granted in System Settings.")
+            return ScreenSnapshot(ocrText: "", jpegData: nil, lineCount: 0)
+        }
+
+        // Guarantee 100% Zero HUD Self-Capture:
+        // Temporarily set HUD alphaValue = 0 so macOS WindowServer renders ONLY the background/CoderPad
+        let savedAlpha = await MainActor.run { () -> CGFloat in
+            let current = self.panel.alphaValue
+            self.panel.alphaValue = 0
+            return current
+        }
+
+        do {
             // 25ms yield allows macOS WindowServer compositor to refresh backing framebuffer
             try? await Task.sleep(nanoseconds: 25_000_000)
 
             let c = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             guard let d = c.displays.first else {
                 await MainActor.run { self.panel.alphaValue = savedAlpha }
-                return ""
+                return ScreenSnapshot(ocrText: "", jpegData: nil, lineCount: 0)
             }
             let myPID = ProcessInfo.processInfo.processIdentifier
             let f = SCContentFilter(display: d, excludingWindows: c.windows.filter { $0.owningApplication?.processID == myPID })
@@ -602,28 +827,25 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
 
             let img = try await SCScreenshotManager.captureImage(contentFilter: f, configuration: cfg)
 
-            // Immediately restore HUD window to exact user opacity
+            // Immediately restore HUD window to exact prior alpha (preserves stealth Opt+Z state too)
             await MainActor.run {
                 self.panel.alphaValue = savedAlpha
             }
+
+            let jpegData = AppDelegate.encodeResizedJPEG(from: img)
 
             let req = VNRecognizeTextRequest()
             req.recognitionLevel = .accurate
             req.usesLanguageCorrection = false
             try VNImageRequestHandler(cgImage: img, options: [:]).perform([req])
 
-            let lines = (req.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-                .filter { line in
-                    let lower = line.lowercased()
-                    return !AppDelegate.hudScrubKeywords.contains { lower.contains($0) }
-                }
-
-            return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            let formatted = AppDelegate.formatSortedOCR(results: req.results ?? [])
+            return ScreenSnapshot(ocrText: formatted.text, jpegData: jpegData, lineCount: formatted.lineCount)
         } catch {
             await MainActor.run {
-                self.panel.alphaValue = self.opacity
+                self.panel.alphaValue = savedAlpha
             }
-            return ""
+            return ScreenSnapshot(ocrText: "", jpegData: nil, lineCount: 0)
         }
     }
 
@@ -632,47 +854,41 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
     }
 
     // ========================================================================
-    // 7. Cognitive Technical Synthesis Engine (Prompt Builder)
+    // 7. Cognitive Technical Synthesis Engine (systemInstruction + User Turn)
     // ========================================================================
-    func buildPrompt(spokenInput: String, screenContext: String) -> String {
-        if currentMode == .coding {
-            let isFollowUp = solveCount > 0
-            let roleHeader = isFollowUp
-                ? "ROLE: Senior Software Engineer in a live technical coding interview follow-up on CoderPad.\n\nINTERVIEWER SPOKEN FOLLOW-UP QUERY:\n\"\(spokenInput)\"\n\nCURRENT CODE ON SCREEN:\n\(screenContext)"
-                : "ROLE: Senior Software Engineer in a live technical coding interview on CoderPad.\n\nINTERVIEWER AUDIO:\n\"\(spokenInput)\"\n\nCURRENT SCREEN / CODERPAD BUFFER:\n\(screenContext)"
+    func cardMeta(for mode: Mode) -> (card1: String, card2: String, card3: String, copyLabel: String, codeSubBadge: String) {
+        switch mode {
+        case .coding:
+            return ("🗣️ Thought Out Loud", "💻 Python Implementation", "⏱️ TIME & SPACE COMPLEXITY", "Copy Code", "solution.py")
+        case .systemDesign:
+            return ("📐 Scope & Capacity Estimates", "🏗️ Monospace ASCII Architecture", "⚖️ Subsystems & Trade-offs", "Copy Architecture", "architecture.txt")
+        case .behavioral:
+            return ("🎯 Situation & Task (20s Script)", "⚡ Leadership Actions Taken (40s Script)", "📈 Quantified Business Results (15s Script)", "Copy Notes", "snippet.txt")
+        case .projectDeepDive:
+            return ("🗣️ Direct Verbal Answer (Read Aloud)", "🧠 Core Concepts & Architectural Mechanisms", "📊 Practical Experience & Scale Hook", "Copy Notes", "snippet.txt")
+        }
+    }
 
-            let b1 = isFollowUp
-                ? "- **Follow-up Adaptation:** Directly acknowledge the interviewer's new constraint and explain the algorithmic adjustment (e.g. switching to min-heap or sliding window) that preserves optimal complexity."
-                : "- **Approach & Complexity:** State your chosen optimal algorithmic approach (e.g., hash map single pass, binary search partition, two pointers), why it is optimal, and target Big-O time and space."
-            let b2 = isFollowUp
-                ? "- **Targeted Patch:** Specify the exact function or lines to update without rewriting working code."
-                : "- **Mechanism & Edge Cases:** Explain the core logic of the data structure/pointers and how boundaries, duplicates, or empty inputs are handled."
-            let b3 = isFollowUp
-                ? "- **Discuss Aloud:** 1 natural collaborative check-in before updating (e.g., \"I can make this specific amendment right here in the helper; how does that look to you?\")."
-                : "- **Discuss Aloud:** 1 natural collaborative question to confirm alignment with the interviewer before coding (e.g., \"Does this approach look solid to you before I jump into implementing?\")."
-
-            let codeComment = isFollowUp ? "# Only the modified function or specific patched code block" : "# Clean, minimal, production-grade Python code matching the function signature in CoderPad."
-            let out1 = isFollowUp ? "- **Follow-up Adaptation:** ...\n- **Targeted Patch:** ..." : "- **Approach & Complexity:** ...\n- **Mechanism & Edge Cases:** ..."
-
+    func buildSystemInstruction(mode: Mode) -> String {
+        if mode == .coding {
             return """
-            \(roleHeader)
+            ROLE: Senior Software Engineer in a live technical coding interview on CoderPad.
+            LANGUAGE: Always write Python 3 (matching the function signature shown on screen).
+            STYLE: Write in clean first-person ("I"). Never output meta-commentary or dense essays.
+            MULTI-TURN RULE: If prior turns exist in this conversation, treat the latest message as a follow-up amendment — remember your earlier solution, variable names, and trade-offs, and patch only what changed instead of rewriting unchanged working code.
 
             CRITICAL INSTRUCTION FOR "THOUGHT OUT LOUD":
-            Format as EXACTLY 3 clear, easy-to-read bullet points (use standard '- ').
-            Make each bullet point 1-2 punchy, conversational sentences to speak aloud:
-            \(b1)
-            \(b2)
-            \(b3)
-            Write in clean first-person ("I"). Strictly 3 bullet points. No dense paragraphs, no essays.
+            Format Section 1 as EXACTLY 3 clear bullet points (each starting with '- ', 1-2 punchy conversational sentences to speak aloud).
 
-            OUTPUT FORMAT EXACTLY AS FOLLOWS:
+            ALWAYS OUTPUT EXACTLY THESE 3 MARKDOWN HEADERS:
             ### 1. THOUGHT OUT LOUD
-            \(out1)
-            - **Discuss Aloud:** ...
+            - **...:** ...
+            - **...:** ...
+            - **...:** ...
 
             ### 2. PYTHON IMPLEMENTATION
             ```python
-            \(codeComment)
+            # Clean, minimal, production-grade Python 3 code (or targeted patch on follow-up).
             ```
 
             ### 3. TIME & SPACE COMPLEXITY
@@ -680,49 +896,103 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             """
         }
 
-        var baseInstructions = """
+        var sys = """
         ROLE & TONE:
-        You are my personal real-time technical copilot in a live high-stakes architectural collaboration session.
-        Write in FIRST PERSON ("I", "my team", "we") as a senior Staff AI/ML & Distributed Systems Architect.
-        Write clean, direct, conversational English for me to reference and speak through aloud.
+        You are my personal real-time technical copilot in a live high-stakes engineering interview.
+        Write in FIRST PERSON ("I", "my team", "we") as a senior Staff Software / Database / AI-ML & Distributed Systems Engineer.
+        Write clean, direct, conversational English for me to speak aloud immediately.
         NEVER write meta-commentary, introductory remarks, or academic lectures.
+        MULTI-TURN RULE: When prior turns exist in this conversation, build directly on your earlier answer and only modify the relevant subsystem, trade-off, or follow-up point.
+        ALWAYS output EXACTLY 3 sections headed by `### 1.`, `### 2.`, and `### 3.`.
         """
 
-        if currentMode == .projectDeepDive || currentMode == .behavioral {
+        if mode == .projectDeepDive || mode == .behavioral {
             let vault = loadContextVault()
-            baseInstructions += "\n\nGROUND TRUTH CONTEXT (My technical career history, projects, and numbers):\n\(vault)"
+            if !vault.isEmpty {
+                sys += "\n\nGROUND TRUTH CONTEXT (My technical career history, projects, and numbers):\n\(vault)"
+            }
         }
+        return sys
+    }
 
-        if solveCount > 0 {
+    func buildUserPrompt(mode: Mode, spokenInput: String, screenContext: String, isFollowUp: Bool, hasImage: Bool) -> String {
+        let spokenBlock = spokenInput.isEmpty
+            ? "NO NEW SPOKEN AUDIO CAPTURED FOR THIS TURN (rely on the screen state and prior conversation)."
+            : "\"\(spokenInput)\""
+        let screenBlock = screenContext.isEmpty ? "(No OCR text detected)" : screenContext
+        let visionNote = hasImage
+            ? "\nNOTE: A live screenshot of the screen is attached alongside the OCR text. Inspect it directly for diagrams, whiteboard arrows, code indentation, highlighting, and error messages."
+            : ""
+
+        if mode == .coding {
+            let label = isFollowUp ? "INTERVIEWER FOLLOW-UP QUERY" : "INTERVIEWER AUDIO"
+            let bullets = isFollowUp
+                ? """
+                - **Follow-up Adaptation:** Directly address the new constraint and explain the algorithmic adjustment preserving optimal complexity.
+                - **Targeted Patch:** Specify the exact function or lines to update without rewriting unchanged code.
+                - **Discuss Aloud:** 1 natural collaborative check-in before updating.
+                """
+                : """
+                - **Approach & Complexity:** Chosen optimal approach, why it is optimal, and target Big-O time and space.
+                - **Mechanism & Edge Cases:** Core data structure/pointer logic and how boundaries, duplicates, or empty inputs are handled.
+                - **Discuss Aloud:** 1 natural collaborative question confirming alignment before coding.
+                """
+            let codeHint = isFollowUp ? "# Only the modified function or patched lines" : "# Clean, minimal Python 3 solution matching CoderPad signature"
             return """
-            \(baseInstructions)
+            \(isFollowUp ? "FOLLOW-UP AMENDMENT TO PREVIOUS CODING SOLUTION." : "NEW CODING PROBLEM.")
+            \(label):
+            \(spokenBlock)
 
-            FOLLOW-UP / AMENDMENT TO PREVIOUS SOLUTION:
-            INTERVIEWER UPDATE (Spoken): "\(spokenInput)"
-            CURRENT SCREEN STATE:
-            \(screenContext)
+            CURRENT SCREEN / CODERPAD OCR:
+            \(screenBlock)\(visionNote)
 
-            TASK:
-            1. Address the interviewer's new constraint directly.
-            2. If architecture/code needs to be adjusted, provide ONLY the specific modified subsystem or patch.
-            3. If they asked a conceptual/trade-off question, provide concise verbal talking points.
+            REQUIRED BULLET STRUCTURE FOR SECTION 1:
+            \(bullets)
+
+            OUTPUT EXACTLY:
+            ### 1. THOUGHT OUT LOUD
+            ### 2. PYTHON IMPLEMENTATION
+            ```python
+            \(codeHint)
+            ```
+            ### 3. TIME & SPACE COMPLEXITY
+            Time: O(...) | Space: O(...)
             """
         }
 
-        switch currentMode {
+        switch mode {
         case .coding:
             return ""
-
         case .systemDesign:
+            if isFollowUp {
+                return """
+                FOLLOW-UP / AMENDMENT TO PREVIOUS SYSTEM DESIGN.
+                INTERVIEWER UPDATE: \(spokenBlock)
+                CURRENT SCREEN CONTEXT:
+                \(screenBlock)\(visionNote)
+
+                OUTPUT EXACTLY:
+                ### 1. ARCHITECTURAL SCOPE & AMENDMENT
+                2 to 3 crisp first-person sentences directly answering the new constraint or question.
+
+                ### 2. UPDATED ASCII ARCHITECTURE
+                ```
+                # Show ONLY the modified subsystem or updated data flow
+                ```
+
+                ### 3. TRADEOFFS & IMPACT
+                - Latency / Throughput Impact: ...
+                - Storage / Bottleneck / Failure Modes: ...
+                - Cost & Operational Trade-offs: ...
+                """
+            }
             return """
-            \(baseInstructions)
-
-            SYSTEM DESIGN SCENARIO: "\(spokenInput)"
+            SYSTEM DESIGN SCENARIO: \(spokenBlock)
             SCREEN CONTEXT:
-            \(screenContext)
+            \(screenBlock)\(visionNote)
 
-            OUTPUT EXACTLY IN THIS FORMAT:
-            ### 1. ARCHITECTURAL SCOPE & CAPACITY ESTIMATES (Verbatim Opener — Read out loud)
+            OUTPUT EXACTLY:
+            ### 1. ARCHITECTURAL SCOPE & CAPACITY ESTIMATES
             2 to 3 sentences establishing core capacity estimates (QPS/TPS, read/write ratio, bandwidth, storage) and latency SLAs (p99 < 20ms).
 
             ### 2. MONOSPACE ASCII ARCHITECTURE
@@ -737,12 +1007,30 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             """
 
         case .behavioral:
+            if isFollowUp {
+                return """
+                FOLLOW-UP TO PREVIOUS BEHAVIORAL ANSWER.
+                INTERVIEWER FOLLOW-UP: \(spokenBlock)
+                SCREEN CONTEXT:
+                \(screenBlock)\(visionNote)
+
+                OUTPUT EXACTLY:
+                ### 1. DIRECT FOLLOW-UP ANSWER (15s Script)
+                Crisp first-person response addressing the exact follow-up.
+
+                ### 2. CONCRETE ACTIONS & DECISIONS (30s Script)
+                2 to 3 specific engineering decisions, trade-offs, or leadership actions I took.
+
+                ### 3. OUTCOME & LESSON LEARNED (15s Script)
+                Concrete result, metric, or what I would do differently today.
+                """
+            }
             return """
-            \(baseInstructions)
+            LEADERSHIP & BEHAVIORAL QUERY: \(spokenBlock)
+            SCREEN CONTEXT:
+            \(screenBlock)\(visionNote)
 
-            LEADERSHIP & BEHAVIORAL QUERY: "\(spokenInput)"
-
-            OUTPUT IN STRUCTURED STAR FORMAT:
+            OUTPUT EXACTLY IN STRUCTURED STAR FORMAT:
             ### 1. SITUATION & TASK (20s Script)
             High-stakes business crisis or technical constraint.
 
@@ -755,32 +1043,24 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
 
         case .projectDeepDive:
             return """
-            \(baseInstructions)
-
-            TECHNICAL / AI / ARCHITECTURAL QUERY: "\(spokenInput)"
+            \(isFollowUp ? "FOLLOW-UP TO PREVIOUS AI / ARCHITECTURE / PROJECT DISCUSSION." : "TECHNICAL / AI / ARCHITECTURAL QUERY.")
+            INTERVIEWER QUERY: \(spokenBlock)
             SCREEN CONTEXT:
-            \(screenContext)
+            \(screenBlock)\(visionNote)
 
-            CRITICAL INSTRUCTIONS FOR AI, MULTI-AGENT, THEORETICAL & ARCHITECTURE QUESTIONS:
-            - This is a high-level technical phone screening or architectural discussion. The user will speak these answers aloud over the phone or video conference.
-            - Write in natural, authoritative first-person ("I", "in my architecture", "I typically use") as a senior/staff engineer.
-            - If this is a THEORETICAL, CONCEPTUAL, or DEFINITIONAL inquiry (e.g. Multi-Agent systems, ReAct loops, LangGraph/CrewAI, tool calling, RAG, vector similarity, fine-tuning vs prompting, latency/eval trade-offs):
-              Directly explain the concept with high technical depth and conversational clarity.
-            - If this is about a PAST PROJECT or SYSTEM ARCHITECTURE:
-              Directly ground the answer in the candidate's real-world metrics and tech stack from Ground Truth Context.
+            INSTRUCTIONS:
+            - If theoretical/conceptual (Multi-Agent, ReAct loops, LangGraph/CrewAI, tool calling, RAG, vector similarity, fine-tuning vs prompting, latency/eval trade-offs): explain directly with depth and clarity.
+            - If about a past project or system architecture: ground directly in my real-world metrics and stack from Ground Truth Context.
 
-            OUTPUT EXACTLY IN THIS FORMAT:
+            OUTPUT EXACTLY:
             ### 1. DIRECT VERBAL ANSWER (Read Aloud)
-            2 to 3 crisp, authoritative sentences directly answering the question in natural conversational tone for the user to say immediately.
+            2 to 3 crisp, authoritative sentences to say aloud immediately.
 
             ### 2. CORE CONCEPTS & ARCHITECTURAL MECHANISMS
-            3 to 4 concise bullet points explaining:
-            - Core under-the-hood mechanism (e.g. planner-executor loop, tool schema injection, semantic vector chunking).
-            - Key technical trade-offs (e.g. latency vs accuracy, state graph synchronization vs cost, deterministic fallback).
-            - Leading production frameworks/tools (e.g. LangGraph, CrewAI, AutoGen, Qdrant, vLLM).
+            3 to 4 concise bullet points covering under-the-hood mechanisms, key trade-offs, and production tools/frameworks.
 
             ### 3. PRACTICAL EXPERIENCE & SCALE HOOK
-            1 to 2 punchy sentences sharing a practical takeaway, rule of thumb, or real-world metric from production experience to seal credibility.
+            1 to 2 punchy sentences sharing a practical takeaway, rule of thumb, or real-world metric from production experience.
             """
         }
     }
@@ -803,8 +1083,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
         }
 
         Task { @MainActor in
-            let baseline = await self.captureScreenText()
-            if !baseline.isEmpty { self.lastScreenText = baseline }
+            let baseline = await self.captureScreenContext()
+            if !baseline.ocrText.isEmpty { self.lastScreenText = baseline.ocrText }
         }
         self.updateBorder()
         self.renderRecordingHUD()
@@ -813,9 +1093,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
 
     func stopSessionAndSolve() {
         let t0 = Date()
+        let activeMode = self.currentMode
+        let priorHistory = self.modeHistory(for: activeMode)
+        let priorTurnCount = self.modeSolveCount(for: activeMode)
+        let isFollowUp = priorTurnCount > 0
+
         self.solveStartTime = t0
         self.isSolving = true
         self.isSessionRecording = false
+        self.pendingFinalRender = nil
         self.updateBorder()
         self.renderSolvingHUD()
 
@@ -830,7 +1116,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
         let samples = samplesToProcess
         Task { @MainActor [weak self] in
             guard let self = self else { return }
-            // Step 1: Simultaneously run Whisper on accumulated audio and capture final screen OCR
+            // Step 1: Simultaneously run Whisper on accumulated audio and capture screen OCR + JPEG
             async let whisperTask: (text: String, dur: Double) = Task.detached(priority: .userInitiated) { () -> (String, Double) in
                 let tStart = Date()
                 if samples.count >= 3200 {
@@ -842,39 +1128,60 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             }.value
 
             let tOcrStart = Date()
-            async let screenTask: (text: String, dur: Double) = {
-                let res = await self.captureScreenText()
+            async let screenTask: (snapshot: ScreenSnapshot, dur: Double) = {
+                let res = await self.captureScreenContext()
                 return (res, Date().timeIntervalSince(tOcrStart))
             }()
 
             let (whisperRes, screenRes) = await (whisperTask, screenTask)
 
-            if !whisperRes.text.isEmpty {
-                self.questionBuffer = whisperRes.text
-                print("⏱️ [\(String(format: "%.3f", Date().timeIntervalSince(t0)))s] Whisper Transcription: \"\(whisperRes.text)\" (took \(String(format: "%.3f", whisperRes.dur))s)")
+            // Never reuse stale questionBuffer from a previous round when no new audio was captured
+            let spoken = whisperRes.text
+            self.questionBuffer = whisperRes.text
+            if !spoken.isEmpty {
+                print("⏱️ [\(String(format: "%.3f", Date().timeIntervalSince(t0)))s] Whisper Transcription: \"\(spoken)\" (took \(String(format: "%.3f", whisperRes.dur))s)")
             } else {
-                print("⏱️ [\(String(format: "%.3f", Date().timeIntervalSince(t0)))s] Whisper: Ready (took \(String(format: "%.3f", whisperRes.dur))s)")
+                print("⏱️ [\(String(format: "%.3f", Date().timeIntervalSince(t0)))s] Whisper: No new audio this turn (took \(String(format: "%.3f", whisperRes.dur))s)")
             }
 
-            if !screenRes.text.isEmpty {
-                self.lastScreenText = screenRes.text
+            if !screenRes.snapshot.ocrText.isEmpty {
+                self.lastScreenText = screenRes.snapshot.ocrText
             }
-            let lineCount = (screenRes.text.isEmpty ? self.lastScreenText : screenRes.text).split(separator: "\n").count
-            print("⏱️ [\(String(format: "%.3f", Date().timeIntervalSince(t0)))s] Screen Capture & Vision OCR: \(lineCount) lines recognized (took \(String(format: "%.3f", screenRes.dur))s)")
+            let screenContext = screenRes.snapshot.ocrText.isEmpty ? self.lastScreenText : screenRes.snapshot.ocrText
+            let imgBytes = screenRes.snapshot.jpegData?.count ?? 0
+            print("⏱️ [\(String(format: "%.3f", Date().timeIntervalSince(t0)))s] Screen Capture & Vision OCR: \(screenRes.snapshot.lineCount) lines, JPEG \(imgBytes / 1024) KB (took \(String(format: "%.3f", screenRes.dur))s)")
 
-            let spoken = whisperRes.text.isEmpty ? self.questionBuffer : whisperRes.text
-            let screenContext = screenRes.text.isEmpty ? self.lastScreenText : screenRes.text
+            if spoken.isEmpty && screenContext.isEmpty && screenRes.snapshot.jpegData == nil {
+                self.isSolving = false
+                self.updateBorder()
+                self.renderErrorHUD("No interviewer audio or screen content captured. Check Screen & System Audio permission or press Opt+S before speaking.")
+                return
+            }
 
-            let prompt = self.buildPrompt(spokenInput: spoken, screenContext: screenContext)
+            let systemInstruction = self.buildSystemInstruction(mode: activeMode)
+            let userPrompt = self.buildUserPrompt(
+                mode: activeMode,
+                spokenInput: spoken,
+                screenContext: screenContext,
+                isFollowUp: isFollowUp,
+                hasImage: screenRes.snapshot.jpegData != nil
+            )
+            // Compact text-only history summary for subsequent multi-turn requests (excludes base64 image)
+            let compactScreen = screenContext.count > 4000 ? String(screenContext.prefix(4000)) + "\n...(truncated)" : screenContext
+            let historyUserSummary = "INTERVIEWER: \(spoken.isEmpty ? "(no new audio)" : spoken)\nSCREEN OCR:\n\(compactScreen)"
+
             let prepTime = Date().timeIntervalSince(t0)
-            print("⏱️ [\(String(format: "%.3f", prepTime))s] Local Context Ready. Connecting to Gemini REST API...")
+            print("⏱️ [\(String(format: "%.3f", prepTime))s] Local Context Ready (history turns: \(priorHistory.count)). Connecting to Gemini REST API...")
 
             self.streamingBuffer = ""
-            self.renderStreamingHUDHeader()
+            self.renderStreamingHUDHeader(mode: activeMode, isFollowUp: isFollowUp, followUpNumber: priorTurnCount)
 
-            // Step 2: Stream directly from Gemini REST API with thinkingBudget: 0 (sub-second TTFT)
+            // Step 2: Stream directly from Gemini REST API (gemini-helium default, thinkingLevel: LOW)
             GeminiRESTEngine.shared.streamCompletion(
-                prompt: prompt,
+                systemInstruction: systemInstruction,
+                history: priorHistory,
+                userText: userPrompt,
+                imageData: screenRes.snapshot.jpegData,
                 startTime: t0,
                 onFirstToken: { ttft in
                     print("⏱️ [\(String(format: "%.3f", ttft))s] ⚡ FIRST TOKEN RECEIVED in HUD! (TTFT: \(String(format: "%.2f", ttft))s)")
@@ -883,22 +1190,35 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
                 },
                 onToken: { chunk in
                     self.streamingBuffer += chunk
-                    self.appendStreamChunk(chunk)
+                    if !self.isAwaitingStreamDOM {
+                        self.appendStreamChunk(chunk)
+                    }
                 },
                 onComplete: { fullText, ttft, totalDuration, modelName in
-                    self.solveCount += 1
+                    self.appendConversationPair(mode: activeMode, userText: historyUserSummary, modelText: fullText)
+                    self.solveCount = self.modeSolveCount(for: self.currentMode)
                     self.isSolving = false
                     self.updateBorder()
-                    self.renderFinalCards(
-                        rawText: fullText,
-                        ttftSec: ttft,
-                        totalDurationSec: totalDuration,
-                        modelName: modelName
-                    )
+
+                    let finalize: () -> Void = {
+                        self.finishStreamingCards(
+                            mode: activeMode,
+                            rawText: fullText,
+                            modelName: modelName,
+                            roundLabel: isFollowUp ? "Follow-Up #\(priorTurnCount)" : "Initial Problem"
+                        )
+                    }
+                    if self.isAwaitingStreamDOM {
+                        self.pendingFinalRender = finalize
+                    } else {
+                        finalize()
+                    }
                     print("⏱️ [\(String(format: "%.3f", totalDuration))s] 🏁 Full Solution Complete! TTFT: \(String(format: "%.2f", ttft))s | Total: \(String(format: "%.2f", totalDuration))s (\(modelName))\n")
                 },
                 onError: { err in
                     self.isSolving = false
+                    self.isAwaitingStreamDOM = false
+                    self.pendingFinalRender = nil
                     self.updateBorder()
                     self.renderErrorHUD(err)
                     print("❌ Gemini REST Error: \(err)")
@@ -1219,22 +1539,26 @@ struct PythonSyntaxHighlighter {
         body: String,
         footerLeft: String = "",
         footerRight: String = "",
+        footerAlways: Bool = false,
         scripts: String = ""
     ) {
-        let footerHtml = (!footerLeft.isEmpty || !footerRight.isEmpty) ? """
+        let footerHtml = (footerAlways || !footerLeft.isEmpty || !footerRight.isEmpty) ? """
         <div class="footer">
-            <span>\(footerLeft)</span>
-            <span>\(footerRight)</span>
+            <span id="footer-left">\(footerLeft)</span>
+            <span id="footer-right">\(footerRight)</span>
         </div>
         """ : ""
+        let pillSlotHtml = pillHtml.isEmpty
+            ? "<div id=\"status-pill-slot\" style=\"display:none;\"></div>"
+            : "<div id=\"status-pill-slot\">\(pillHtml)</div>"
 
         let html = """
         <!DOCTYPE html><html><head><meta charset="utf-8"><style>\(baseCSS())</style></head><body>
         <div class="drag-bar"><div class="drag-handle"></div></div>
         <div class="header">
             <div class="brand">SPATIAL HUD</div>
-            <div class="mode-badge">\(badge)</div>
-            \(pillHtml)
+            <div class="mode-badge" id="mode-badge">\(badge)</div>
+            \(pillSlotHtml)
         </div>
         \(body)
         \(footerHtml)
@@ -1245,9 +1569,15 @@ struct PythonSyntaxHighlighter {
     }
 
     func renderIdleHUD() {
-        let preferredModel = ProcessInfo.processInfo.environment["GEMINI_MODEL"] ?? "gemini-3.8-flash"
-        let thinkingBudget = Int(ProcessInfo.processInfo.environment["GEMINI_THINKING_BUDGET"] ?? "512") ?? 512
-        let thinkingLabel = thinkingBudget > 0 ? "Low Thinking" : "Sub-second"
+        let preferredModel = GeminiRESTEngine.resolvedPreferredModel()
+        let thinkingLabel: String
+        if preferredModel.hasPrefix("gemini-2.5") {
+            let budget = Int(ProcessInfo.processInfo.environment["GEMINI_THINKING_BUDGET"] ?? "512") ?? 512
+            thinkingLabel = budget > 0 ? "Low Thinking" : "Sub-second"
+        } else {
+            let level = GeminiRESTEngine.normalizedThinkingLevel(for: preferredModel)
+            thinkingLabel = "\(level.capitalized) Thinking"
+        }
         let modelBadge = "\(preferredModel) • \(thinkingLabel)"
         let themeBadge = isDaylightTheme() ? "☀️ Daylight" : "🌙 Night"
 
@@ -1256,7 +1586,7 @@ struct PythonSyntaxHighlighter {
             <div style="font-size: 24px; margin-bottom: 6px;">🚀</div>
             <div style="font-size: 15px; font-weight: 700; color: var(--text); margin-bottom: 4px;">Direct Gemini REST Engine Online</div>
             <div style="font-size: 11.5px; color: var(--text-muted); max-width: 420px; margin: 0 auto 10px;">
-                Sub-2s streaming • On-device Whisper ANE • Apple Vision OCR • Zero focus theft
+                Multimodal Vision + OCR • Multi-Turn Memory • Whisper ANE • Zero focus theft
             </div>
             <div style="display: flex; justify-content: center; gap: 8px; font-size: 10.5px;">
                 <span class="pill pill-latency">\(modelBadge)</span>
@@ -1357,13 +1687,13 @@ struct PythonSyntaxHighlighter {
                 <span style="font-size: 24px;">⚡</span>
                 <div>
                     <div style="font-size: 14px; font-weight: 700; color: var(--text);">Parallel ANE Inference & Synthesis</div>
-                    <div style="font-size: 11.5px; color: var(--text-muted);">Whisper ANE • Apple Vision OCR • Gemini 3.8 / 3 Flash (Low) REST</div>
+                    <div style="font-size: 11.5px; color: var(--text-muted);">Whisper ANE • Multimodal Vision + OCR • Gemini Helium / 3.x Flash REST</div>
                 </div>
             </div>
             <div style="font-size: 11px; color: var(--text-muted); display: flex; flex-direction: column; gap: 6px;">
-                <div>● Running 8-core Whisper audio transcription...</div>
-                <div>● Parsing Retina display problem statement...</div>
-                <div>● Streaming tokens via direct HTTPS SSE stream...</div>
+                <div>● Running 8-core Whisper interviewer audio transcription...</div>
+                <div>● Capturing layout-sorted OCR + compressed screenshot...</div>
+                <div>● Streaming tokens via multi-turn HTTPS SSE stream...</div>
             </div>
         </div>
         """
@@ -1374,29 +1704,264 @@ struct PythonSyntaxHighlighter {
         )
     }
 
-    func renderStreamingHUDHeader() {
-        let roundLabel = solveCount > 0 ? "Follow-Up #\(solveCount)" : "Initial Problem"
+    func renderStreamingHUDHeader(mode: Mode, isFollowUp: Bool, followUpNumber: Int) {
+        let roundLabel = isFollowUp ? "Follow-Up #\(followUpNumber)" : "Initial Problem"
+        let meta = cardMeta(for: mode)
+        let copyLabelJson = (try? JSONSerialization.data(withJSONObject: [meta.copyLabel])).flatMap { String(data: $0, encoding: .utf8) } ?? "[\"Copy Code\"]"
+        let isCodeMode = (mode == .coding || mode == .systemDesign)
+
+        let card2Header = isCodeMode ? """
+        <div class="card-label label-code">
+            <div style="display: flex; align-items: center; gap: 8px;">
+                <span>\(meta.card2)</span>
+                <span style="font-size: 9.5px; opacity: 0.65; font-weight: 500; font-family: 'SF Mono', monospace;">\(meta.codeSubBadge)</span>
+            </div>
+            <button class="copy-btn" onclick="copyCode()">\(meta.copyLabel)</button>
+        </div>
+        """ : "<div class=\"card-label label-code\"><span>\(meta.card2)</span></div>"
+
+        let card3Padding = (mode == .coding) ? "10px 14px" : "12px 14px"
+
         let body = """
-        <div class="card" style="margin-bottom: 12px;">
-            <div class="card-label label-speech"><span>LIVE STREAMING SOLUTION</span></div>
-            <div id="stream-content" style="font-family: 'SF Mono', Menlo, monospace; font-size: 12.5px; line-height: 1.5; color: var(--code-text); white-space: pre-wrap; word-break: break-word;"></div>
+        <div class="speech-card" id="card-1">
+            <div class="card-label label-speech"><span>\(meta.card1)</span></div>
+            <div class="speech-text" id="card-1-body" style="color: var(--text-muted);">Streaming response...</div>
+        </div>
+        <div class="card" id="card-2" style="display: none;">
+            \(card2Header)
+            <div id="card-2-slot"></div>
+        </div>
+        <div class="card" id="card-3" style="display: none; padding: \(card3Padding); background: var(--green-bg); border-color: var(--green-border);">
+            <div class="card-label label-complexity" style="margin-bottom: 4px;"><span>\(meta.card3)</span></div>
+            <div id="card-3-slot"></div>
         </div>
         """
+
+        let isCodingJS = (mode == .coding) ? "true" : "false"
+        let isDesignJS = (mode == .systemDesign) ? "true" : "false"
+
         let scripts = """
         <script>
-            function appendText(chunk) {
-                const el = document.getElementById('stream-content');
-                if (el) {
-                    el.textContent += chunk;
-                    window.scrollTo({top: document.body.scrollHeight, behavior: 'smooth'});
+            window.__streamRaw = "";
+            window.__rawCopyText = "";
+            window.__defaultCopyLabel = \(copyLabelJson)[0];
+            window.__isCoding = \(isCodingJS);
+            window.__isDesign = \(isDesignJS);
+
+            function escapeHtmlJS(s) {
+                return s.replace(/&/g, "&amp;")
+                        .replace(/</g, "&lt;")
+                        .replace(/>/g, "&gt;")
+                        .replace(/"/g, "&quot;")
+                        .replace(/'/g, "&#39;");
+            }
+
+            function stripHeaderLineJS(s) {
+                const t = s.trim();
+                const nl = t.indexOf("\\n");
+                return nl >= 0 ? t.slice(nl + 1).trim() : "";
+            }
+
+            function stripCodeFencesJS(s) {
+                let c = s.trim();
+                if (c.startsWith("```")) {
+                    const nl = c.indexOf("\\n");
+                    c = nl >= 0 ? c.slice(nl + 1) : "";
+                }
+                if (c.endsWith("```")) {
+                    c = c.slice(0, -3);
+                }
+                return c.trim();
+            }
+
+            function parseSectionsJS(raw) {
+                let speech = "", code = "", complexity = "";
+                const i1 = raw.indexOf("### 1.");
+                const i2 = raw.indexOf("### 2.");
+                const i3 = raw.indexOf("### 3.");
+                if (i1 >= 0) {
+                    const s1End = i2 >= 0 ? i2 : (i3 >= 0 ? i3 : raw.length);
+                    speech = stripHeaderLineJS(raw.slice(i1, s1End));
+                    if (i2 >= 0) {
+                        const s2End = i3 >= 0 ? i3 : raw.length;
+                        code = stripCodeFencesJS(stripHeaderLineJS(raw.slice(i2, s2End)));
+                    }
+                    if (i3 >= 0) {
+                        complexity = stripHeaderLineJS(raw.slice(i3));
+                    }
+                } else {
+                    const f1 = raw.indexOf("```");
+                    if (f1 >= 0) {
+                        speech = raw.slice(0, f1).trim();
+                        const f2 = raw.indexOf("```", f1 + 3);
+                        if (f2 >= 0) {
+                            code = stripCodeFencesJS(raw.slice(f1, f2 + 3));
+                            complexity = raw.slice(f2 + 3).trim();
+                        } else {
+                            code = stripCodeFencesJS(raw.slice(f1));
+                        }
+                    } else {
+                        speech = raw.trim();
+                    }
+                }
+                return { speech, code, complexity };
+            }
+
+            function renderInlineJS(s) {
+                let esc = escapeHtmlJS(s);
+                esc = esc.replace(/\\*\\*([^*]+)\\*\\*/g, '<strong style="color: var(--accent); font-weight: 700;">$1</strong>');
+                return esc.replace(/\\n/g, "<br>");
+            }
+
+            function formatSpeechJS(raw) {
+                let text = raw.trim();
+                if (text.startsWith('"') && text.endsWith('"') && text.length > 2) {
+                    text = text.slice(1, -1).trim();
+                }
+                text = text.replace(/\\$O\\(/g, "O(").replace(/\\)\\$/g, ")").replace(/\\$/g, "");
+                const lines = text.split(/\\r?\\n/).map(l => l.trim()).filter(l => l.length > 0);
+                const isBullet = l => l.startsWith("- ") || l.startsWith("* ") || l.startsWith("• ") || /^\\d+[\\.\\)]\\s/.test(l);
+                if (lines.some(isBullet)) {
+                    const items = lines.map(l => {
+                        let c = l.replace(/^(\\-\\s+|\\*\\s+|•\\s+|\\d+[\\.\\)]\\s+)/, "").trim();
+                        return "<li>" + renderInlineJS(c) + "</li>";
+                    });
+                    return '<ul class="speech-bullets">' + items.join("") + "</ul>";
+                }
+                const paras = text.split(/\\n\\n+/).map(p => p.trim()).filter(p => p.length > 0);
+                if (paras.length > 1) {
+                    return paras.map(p => '<p style="margin: 0 0 10px 0; line-height: 1.65;">' + renderInlineJS(p) + "</p>").join("");
+                }
+                return '<p style="margin: 0; line-height: 1.65;">' + renderInlineJS(text) + "</p>";
+            }
+
+            function renderStreamProgress(raw) {
+                const nearBottom = (document.body.scrollHeight - window.scrollY - window.innerHeight) < 180;
+                const { speech, code, complexity } = parseSectionsJS(raw);
+                window.__rawCopyText = code;
+
+                const c1 = document.getElementById("card-1");
+                const c1Body = document.getElementById("card-1-body");
+                if (c1 && c1Body && speech.length > 0) {
+                    c1.style.display = "block";
+                    c1Body.style.color = "";
+                    c1Body.innerHTML = formatSpeechJS(speech);
+                }
+
+                const c2 = document.getElementById("card-2");
+                const c2Slot = document.getElementById("card-2-slot");
+                if (c2 && c2Slot && code.length > 0) {
+                    c2.style.display = "block";
+                    if (window.__isCoding) {
+                        c2Slot.innerHTML = '<div class="code-container" id="code-snippet" style="padding: 10px 14px; white-space: pre;">' + escapeHtmlJS(code) + "</div>";
+                    } else if (window.__isDesign || code.includes("```")) {
+                        c2Slot.innerHTML = '<pre><code id="code-snippet">' + escapeHtmlJS(code) + "</code></pre>";
+                    } else {
+                        c2Slot.innerHTML = '<div class="speech-text">' + formatSpeechJS(code) + "</div>";
+                    }
+                }
+
+                const c3 = document.getElementById("card-3");
+                const c3Slot = document.getElementById("card-3-slot");
+                if (c3 && c3Slot && complexity.length > 0) {
+                    c3.style.display = "block";
+                    if (window.__isCoding) {
+                        c3Slot.innerHTML = '<div style="font-size: 12.5px; color: var(--text);">' + escapeHtmlJS(complexity) + "</div>";
+                    } else {
+                        c3Slot.innerHTML = '<div class="speech-text">' + formatSpeechJS(complexity) + "</div>";
+                    }
+                }
+
+                if (nearBottom) {
+                    window.scrollTo({ top: document.body.scrollHeight, behavior: "auto" });
+                }
+            }
+
+            window.appendStreamChunk = function(chunk) {
+                window.__streamRaw += chunk;
+                renderStreamProgress(window.__streamRaw);
+            };
+
+            window.setStreamText = function(fullText) {
+                window.__streamRaw = fullText;
+                renderStreamProgress(fullText);
+            };
+
+            window.applyFinalCards = function(payload) {
+                const badge = document.getElementById("mode-badge");
+                if (badge && payload.badge) badge.textContent = payload.badge;
+
+                const pillSlot = document.getElementById("status-pill-slot");
+                if (pillSlot) {
+                    pillSlot.innerHTML = "";
+                    pillSlot.style.display = "none";
+                }
+
+                const c1 = document.getElementById("card-1");
+                const c1Body = document.getElementById("card-1-body");
+                if (c1 && c1Body) {
+                    if (payload.speechHtml) {
+                        c1.style.display = "block";
+                        c1Body.style.color = "";
+                        c1Body.innerHTML = payload.speechHtml;
+                    } else {
+                        c1.style.display = "none";
+                    }
+                }
+
+                const c2 = document.getElementById("card-2");
+                const c2Slot = document.getElementById("card-2-slot");
+                if (c2 && c2Slot) {
+                    if (payload.codeSlotHtml) {
+                        c2.style.display = "block";
+                        c2Slot.innerHTML = payload.codeSlotHtml;
+                    } else {
+                        c2.style.display = "none";
+                    }
+                }
+
+                const c3 = document.getElementById("card-3");
+                const c3Slot = document.getElementById("card-3-slot");
+                if (c3 && c3Slot) {
+                    if (payload.complexitySlotHtml) {
+                        c3.style.display = "block";
+                        c3Slot.innerHTML = payload.complexitySlotHtml;
+                    } else {
+                        c3.style.display = "none";
+                    }
+                }
+
+                window.__rawCopyText = payload.rawCode || "";
+                const fl = document.getElementById("footer-left");
+                if (fl) fl.textContent = payload.footerLeft || "";
+                const fr = document.getElementById("footer-right");
+                if (fr) fr.innerHTML = payload.footerRight || "";
+            };
+
+            function copyCode() {
+                if (window.__rawCopyText) {
+                    navigator.clipboard.writeText(window.__rawCopyText);
+                } else {
+                    const code = document.getElementById("code-snippet");
+                    if (code) { navigator.clipboard.writeText(code.innerText); }
+                }
+                const btn = document.querySelector(".copy-btn");
+                if (btn) {
+                    btn.innerText = "Copied!";
+                    setTimeout(() => { btn.innerText = window.__defaultCopyLabel; }, 1500);
                 }
             }
         </script>
         """
+
+        isAwaitingStreamDOM = true
         renderHUD(
-            badge: "\(currentMode.tag) • \(roundLabel)",
+            badge: "\(mode.tag) • \(roundLabel)",
             pillHtml: "<div class=\"pill pill-solve\">⚡ STREAMING...</div>",
             body: body,
+            footerLeft: "Streaming live...",
+            footerRight: "<span class=\"hk\">Opt+Down/Up</span> Scroll • <span class=\"hk\">Opt+Left/Right</span> Move • <span class=\"hk\">Opt+[/]</span> Resize",
+            footerAlways: true,
             scripts: scripts
         )
     }
@@ -1404,133 +1969,136 @@ struct PythonSyntaxHighlighter {
     func appendStreamChunk(_ chunk: String) {
         guard let d = try? JSONSerialization.data(withJSONObject: [chunk]),
               let j = String(data: d, encoding: .utf8) else { return }
-        let js = "if (window.appendText) { window.appendText(\(j)[0]); }"
+        let js = "if (window.appendStreamChunk) { window.appendStreamChunk(\(j)[0]); }"
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
-    func renderFinalCards(rawText: String, ttftSec: Double, totalDurationSec: Double, modelName: String) {
+    func setStreamText(_ fullText: String) {
+        guard let d = try? JSONSerialization.data(withJSONObject: [fullText]),
+              let j = String(data: d, encoding: .utf8) else { return }
+        let js = "if (window.setStreamText) { window.setStreamText(\(j)[0]); }"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    func buildCardSlots(mode: Mode, rawText: String) -> (speechHtml: String, codeSlotHtml: String, complexitySlotHtml: String, rawCode: String) {
         let (speech, code, complexity) = parseSections(raw: rawText)
-        let roundLabel = solveCount > 1 ? "Follow-Up #\(solveCount - 1)" : "Initial Problem"
+        let speechHtml = speech.isEmpty ? "" : formatSpeechParagraphHTML(speech)
 
-        let card1Title: String
-        let card2Title: String
-        let card3Title: String
-
-        switch currentMode {
-        case .coding:
-            card1Title = "🗣️ Thought Out Loud"
-            card2Title = "💻 Python Implementation"
-            card3Title = "⏱️ TIME & SPACE COMPLEXITY"
-        case .systemDesign:
-            card1Title = "📐 Scope & Capacity Estimates"
-            card2Title = "🏗️ Monospace ASCII Architecture"
-            card3Title = "⚖️ Subsystems & Trade-offs"
-        case .behavioral:
-            card1Title = "🎯 Situation & Task (20s Script)"
-            card2Title = "⚡ Leadership Actions Taken (40s Script)"
-            card3Title = "📈 Quantified Business Results (15s Script)"
-        case .projectDeepDive:
-            card1Title = "🗣️ Direct Verbal Answer (Read Aloud)"
-            card2Title = "🧠 Core Concepts & Architectural Mechanisms"
-            card3Title = "📊 Practical Experience & Scale Hook"
+        let codeSlotHtml: String
+        if code.isEmpty {
+            codeSlotHtml = ""
+        } else if mode == .coding {
+            let highlighted = PythonSyntaxHighlighter.highlight(code: code)
+            codeSlotHtml = "<div class=\"code-container\" id=\"code-snippet\">\(highlighted)</div>"
+        } else if mode == .systemDesign || code.contains("```") {
+            codeSlotHtml = "<pre><code id=\"code-snippet\">\(escapeHtml(code))</code></pre>"
+        } else {
+            codeSlotHtml = "<div class=\"speech-text\">\(formatSpeechParagraphHTML(code))</div>"
         }
 
-        let speechHtml = speech.isEmpty ? "" : """
+        let complexitySlotHtml: String
+        if complexity.isEmpty {
+            complexitySlotHtml = ""
+        } else if mode == .coding {
+            complexitySlotHtml = "<div style=\"font-size: 12.5px; color: var(--text);\">\(escapeHtml(complexity))</div>"
+        } else {
+            complexitySlotHtml = "<div class=\"speech-text\">\(formatSpeechParagraphHTML(complexity))</div>"
+        }
+
+        return (speechHtml, codeSlotHtml, complexitySlotHtml, code)
+    }
+
+    func finishStreamingCards(mode: Mode, rawText: String, modelName: String, roundLabel: String) {
+        let slots = buildCardSlots(mode: mode, rawText: rawText)
+        let payload: [String: String] = [
+            "badge": "\(mode.tag) • \(roundLabel)",
+            "speechHtml": slots.speechHtml,
+            "codeSlotHtml": slots.codeSlotHtml,
+            "complexitySlotHtml": slots.complexitySlotHtml,
+            "rawCode": slots.rawCode,
+            "footerLeft": modelName,
+            "footerRight": "<span class=\"hk\">Opt+Down/Up</span> Scroll • <span class=\"hk\">Opt+Left/Right</span> Move • <span class=\"hk\">Opt+[/]</span> Resize"
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let jsonStr = String(data: data, encoding: .utf8) else {
+            renderFinalCards(mode: mode, rawText: rawText, modelName: modelName, roundLabel: roundLabel)
+            return
+        }
+        webView.evaluateJavaScript("if (window.applyFinalCards) { window.applyFinalCards(\(jsonStr)); } else { 'MISSING'; }") { [weak self] res, err in
+            if err != nil || (res as? String) == "MISSING" {
+                self?.renderFinalCards(mode: mode, rawText: rawText, modelName: modelName, roundLabel: roundLabel)
+            }
+        }
+    }
+
+    func renderFinalCards(mode: Mode, rawText: String, modelName: String, roundLabel: String) {
+        let meta = cardMeta(for: mode)
+        let slots = buildCardSlots(mode: mode, rawText: rawText)
+        let rawCodeJson = (try? JSONSerialization.data(withJSONObject: [slots.rawCode])).flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
+        let copyLabelJson = (try? JSONSerialization.data(withJSONObject: [meta.copyLabel])).flatMap { String(data: $0, encoding: .utf8) } ?? "[\"Copy Code\"]"
+
+        let speechHtml = slots.speechHtml.isEmpty ? "" : """
         <div class="speech-card">
-            <div class="card-label label-speech"><span>\(card1Title)</span></div>
-            <div class="speech-text">\(formatSpeechParagraphHTML(speech))</div>
+            <div class="card-label label-speech"><span>\(meta.card1)</span></div>
+            <div class="speech-text">\(slots.speechHtml)</div>
         </div>
         """
 
-        let highlightedCode = currentMode == .coding ? PythonSyntaxHighlighter.highlight(code: code) : escapeHtml(code)
-        let rawCodeJson = (try? JSONSerialization.data(withJSONObject: [code])).flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
-        let codeSubBadge = currentMode == .coding ? "solution.py" : (currentMode == .systemDesign ? "architecture.txt" : "snippet.txt")
-
         let codeHtml: String
-        if code.isEmpty {
+        if slots.codeSlotHtml.isEmpty {
             codeHtml = ""
-        } else if currentMode == .coding {
+        } else if mode == .coding || mode == .systemDesign {
             codeHtml = """
             <div class="card">
                 <div class="card-label label-code">
                     <div style="display: flex; align-items: center; gap: 8px;">
-                        <span>\(card2Title)</span>
-                        <span style="font-size: 9.5px; opacity: 0.65; font-weight: 500; font-family: 'SF Mono', monospace;">\(codeSubBadge)</span>
+                        <span>\(meta.card2)</span>
+                        <span style="font-size: 9.5px; opacity: 0.65; font-weight: 500; font-family: 'SF Mono', monospace;">\(meta.codeSubBadge)</span>
                     </div>
-                    <button class="copy-btn" onclick="copyCode()">Copy Code</button>
+                    <button class="copy-btn" onclick="copyCode()">\(meta.copyLabel)</button>
                 </div>
-                <div class="code-container" id="code-snippet">\(highlightedCode)</div>
-            </div>
-            """
-        } else if currentMode == .systemDesign {
-            codeHtml = """
-            <div class="card">
-                <div class="card-label label-code">
-                    <div style="display: flex; align-items: center; gap: 8px;">
-                        <span>\(card2Title)</span>
-                        <span style="font-size: 9.5px; opacity: 0.65; font-weight: 500; font-family: 'SF Mono', monospace;">\(codeSubBadge)</span>
-                    </div>
-                    <button class="copy-btn" onclick="copyCode()">Copy Architecture</button>
-                </div>
-                <pre><code id="code-snippet">\(escapeHtml(code))</code></pre>
+                \(slots.codeSlotHtml)
             </div>
             """
         } else {
-            // For .projectDeepDive and .behavioral
-            if code.contains("```") {
-                codeHtml = """
-                <div class="card">
-                    <div class="card-label label-code"><span>\(card2Title)</span></div>
-                    <pre><code id="code-snippet">\(escapeHtml(code))</code></pre>
-                </div>
-                """
-            } else {
-                codeHtml = """
-                <div class="card">
-                    <div class="card-label label-code"><span>\(card2Title)</span></div>
-                    <div class="speech-text">\(formatSpeechParagraphHTML(code))</div>
-                </div>
-                """
-            }
+            codeHtml = """
+            <div class="card">
+                <div class="card-label label-code"><span>\(meta.card2)</span></div>
+                \(slots.codeSlotHtml)
+            </div>
+            """
         }
 
-        let complexityHtml: String
-        if complexity.isEmpty {
-            complexityHtml = ""
-        } else if currentMode == .coding {
-            complexityHtml = """
-            <div class="card" style="padding: 10px 14px; background: var(--green-bg); border-color: var(--green-border);">
-                <div class="card-label label-complexity" style="margin-bottom: 4px;"><span>\(card3Title)</span></div>
-                <div style="font-size: 12.5px; color: var(--text);">\(escapeHtml(complexity))</div>
-            </div>
-            """
-        } else {
-            complexityHtml = """
-            <div class="card" style="padding: 12px 14px; background: var(--green-bg); border-color: var(--green-border);">
-                <div class="card-label label-complexity" style="margin-bottom: 4px;"><span>\(card3Title)</span></div>
-                <div class="speech-text">\(formatSpeechParagraphHTML(complexity))</div>
-            </div>
-            """
-        }
+        let card3Padding = (mode == .coding) ? "10px 14px" : "12px 14px"
+        let complexityHtml = slots.complexitySlotHtml.isEmpty ? "" : """
+        <div class="card" style="padding: \(card3Padding); background: var(--green-bg); border-color: var(--green-border);">
+            <div class="card-label label-complexity" style="margin-bottom: 4px;"><span>\(meta.card3)</span></div>
+            \(slots.complexitySlotHtml)
+        </div>
+        """
 
         let scripts = """
         <script>
-            window.__rawPythonCode = \(rawCodeJson)[0];
+            window.__rawCopyText = \(rawCodeJson)[0];
+            window.__defaultCopyLabel = \(copyLabelJson)[0];
             function copyCode() {
-                if (window.__rawPythonCode) {
-                    navigator.clipboard.writeText(window.__rawPythonCode);
+                if (window.__rawCopyText) {
+                    navigator.clipboard.writeText(window.__rawCopyText);
                 } else {
                     const code = document.getElementById('code-snippet');
                     if (code) { navigator.clipboard.writeText(code.innerText); }
                 }
                 const btn = document.querySelector('.copy-btn');
-                if (btn) { btn.innerText = 'Copied!'; setTimeout(() => { btn.innerText = 'Copy Code'; }, 1500); }
+                if (btn) {
+                    btn.innerText = 'Copied!';
+                    setTimeout(() => { btn.innerText = window.__defaultCopyLabel; }, 1500);
+                }
             }
         </script>
         """
 
         renderHUD(
-            badge: "\(currentMode.tag) • \(roundLabel)",
+            badge: "\(mode.tag) • \(roundLabel)",
             body: "\(speechHtml)\n\(codeHtml)\n\(complexityHtml)",
             footerLeft: modelName,
             footerRight: "<span class=\"hk\">Opt+Down/Up</span> Scroll • <span class=\"hk\">Opt+Left/Right</span> Move • <span class=\"hk\">Opt+[/]</span> Resize",
@@ -1562,43 +2130,53 @@ struct PythonSyntaxHighlighter {
         func stripHeaderLine(_ str: String) -> String {
             let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
             if let idx = trimmed.firstIndex(of: "\n") {
-                return String(trimmed[idx...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                return String(trimmed[trimmed.index(after: idx)...]).trimmingCharacters(in: .whitespacesAndNewlines)
             }
-            return trimmed
+            return ""
         }
 
-        if raw.contains("### 1.") && raw.contains("### 2.") {
-            let p1 = raw.components(separatedBy: "### 1.")
-            if p1.count > 1 {
-                let p2 = p1[1].components(separatedBy: "### 2.")
-                speech = stripHeaderLine(p2[0])
-                if p2.count > 1 {
-                    let p3 = p2[1].components(separatedBy: "### 3.")
-                    code = stripHeaderLine(p3[0])
-                    if p3.count > 1 {
-                        complexity = stripHeaderLine(p3[1])
-                    }
+        func stripCodeFences(_ str: String) -> String {
+            var c = str.trimmingCharacters(in: .whitespacesAndNewlines)
+            if c.hasPrefix("```") {
+                if let nl = c.firstIndex(of: "\n") {
+                    c = String(c[c.index(after: nl)...])
+                } else {
+                    c = ""
                 }
             }
+            if c.hasSuffix("```") {
+                c = String(c.dropLast(3))
+            }
+            return c.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        if let r1 = raw.range(of: "### 1.") {
+            let r2 = raw.range(of: "### 2.")
+            let r3 = raw.range(of: "### 3.")
+            let s1End = r2?.lowerBound ?? r3?.lowerBound ?? raw.endIndex
+            speech = stripHeaderLine(String(raw[r1.lowerBound..<s1End]))
+            if let r2 = r2 {
+                let s2End = r3?.lowerBound ?? raw.endIndex
+                code = stripCodeFences(stripHeaderLine(String(raw[r2.lowerBound..<s2End])))
+            }
+            if let r3 = r3 {
+                complexity = stripHeaderLine(String(raw[r3.lowerBound..<raw.endIndex]))
+            }
         } else {
-            if let startRange = raw.range(of: "```"),
-               let endRange = raw.range(of: "```", range: startRange.upperBound..<raw.endIndex) {
+            if let startRange = raw.range(of: "```") {
                 speech = String(raw[..<startRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-                code = String(raw[startRange.lowerBound...endRange.upperBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-                complexity = String(raw[endRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if let endRange = raw.range(of: "```", range: startRange.upperBound..<raw.endIndex) {
+                    code = stripCodeFences(String(raw[startRange.lowerBound..<endRange.upperBound]))
+                    complexity = String(raw[endRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                } else {
+                    code = stripCodeFences(String(raw[startRange.lowerBound...]))
+                }
             } else {
-                speech = raw
+                speech = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }
 
-        var cleanCode = code
-        if cleanCode.hasPrefix("```python") { cleanCode = String(cleanCode.dropFirst(9)) }
-        else if cleanCode.hasPrefix("```py") { cleanCode = String(cleanCode.dropFirst(5)) }
-        else if cleanCode.hasPrefix("```") { cleanCode = String(cleanCode.dropFirst(3)) }
-        if cleanCode.hasSuffix("```") { cleanCode = String(cleanCode.dropLast(3)) }
-        cleanCode = cleanCode.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        return (speech, cleanCode, complexity)
+        return (speech, code, complexity)
     }
 
     static func escapeHtml(_ str: String) -> String {
