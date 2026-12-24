@@ -113,10 +113,10 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 
 ## 4. Architectural Decision Records (ADRs)
 
-### ADR-001: Compositor-Level Hardware Stealth (sharingType = .none) vs. Software Window Masking
-* **Status**: Accepted & Implemented
-* **Decision**: Configure the HUD panel with Cocoa `NSWindow.sharingType = .none` and `NSWindow.CollectionBehavior.transient`.
-* **Engineering Rationale**: Software overlay techniques that hide or minimize windows are detectable via OS window lists or screen-sharing APIs. Setting `sharingType = .none` instructs the macOS Quartz WindowServer to exclude the window's backing surface from all screen capture APIs entirely. The HUD remains completely invisible to WebRTC browser streams (`navigator.mediaDevices.getDisplayMedia`), Zoom, Teams, and native recorders.
+### ADR-001: Compositor-Level Hardware Stealth (`sharingType = .none`) vs. Legacy Framebuffer Capture
+* **Status**: Superseded in part by **ADR-021** on macOS 27.2.1
+* **Decision**: Initially configured the HUD panel with Cocoa `NSWindow.sharingType = .none` and `NSWindow.CollectionBehavior.transient`.
+* **Empirical Finding (macOS 27.2.1, Build 26B131)**: While `sharingType = .none` excludes the panel from `SCStream`, `SCScreenshotManager`, `CGWindowListCreateImage`, `CGWindowListCreateImageFromArray`, `CGDisplayCreateImage`, and `/usr/sbin/screencapture -x`, it **does NOT block** `CGDisplayStreamCreateWithDispatchQueue` (linked by Microsoft Teams `26334.2006.5488.1498`) or `AVCaptureScreenInput` (linked by Zoom `7.2.5 (90525)`). See **ADR-021** for the full `AVSampleBufferDisplayLayer.preventsCapture = true` mitigation.
 
 ### ADR-002: Carbon Low-Level Hotkeys (HIToolbox) vs. Cocoa Event Monitors
 * **Status**: Accepted & Implemented
@@ -254,6 +254,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
   6. **Structured 3-Card Follow-Ups Across All 4 Modes**: Standardize `### 1.` / `### 2.` / `### 3.` output headers for follow-ups in Coding (Python 3), System Design, Behavioral, and AI Concepts & Projects modes.
   7. **Live Progressive Card Streaming & Copy Button Fix**: Render the 3-card skeleton immediately in `renderStreamingHUDHeader`, parse and style sections live during SSE streaming with a `WKNavigationDelegate` (`didFinish`) readiness guard (`isAwaitingStreamDOM` / `pendingFinalRender`), finalize in-place via `window.applyFinalCards` with `PythonSyntaxHighlighter` (zero reload flash), and fix `.copy-btn` reset label via `window.__defaultCopyLabel` (preserving `"Copy Architecture"` vs `"Copy Code"`).
 * **Engineering Rationale**: Sending legacy `thinkingBudget` to Gemini 3+ / Helium models caused deprecation/validation mismatches, stateless single-turn requests blinded follow-up amendments to prior model outputs, unsorted OCR flattened indentation and missed whiteboard diagrams, silent `questionBuffer` reuse polluted written/follow-up turns with old transcripts, and raw-text streaming caused a jarring re-render flash.
+
+### ADR-021: Capture-Protected Rendering via Off-Screen `WKWebView` + `AVSampleBufferDisplayLayer.preventsCapture = true`
+* **Status**: Accepted & Implemented
+* **Decision**: Eliminate all on-screen AppKit/`WKWebView` pixel surfaces from `SpatialPanel`. Render all HTML/CSS/JS inside an ordered-out off-screen `renderPanel` (`orderOut(nil)` at `(-20000, -20000)`), capture Retina snapshots via `WKWebView.takeSnapshot(with:)`, composite rounded corners (`14pt`) and the dynamic status border directly into `CVPixelBuffer` frames, and display them exclusively inside `ProtectedHUDView`'s `AVSampleBufferDisplayLayer` with `preventsCapture = true`, paired with `SpatialPanel.sharingType = .none` and `hasShadow = false` (no `contentView.layer` border). Forward header/footer drags, trackpad/hotkey scrolling, and Copy button clicks (`NSPasteboard.general`) directly without stealing focus.
+* **Engineering Rationale**: Empirical testing on macOS 27.2.1 (Build 26B131) proved that `sharingType = .none` alone leaves `WKWebView` content, layer borders, and shadows fully legible in `CGDisplayStreamCreateWithDispatchQueue` (linked by Microsoft Teams `26334.2006.5488.1498`) and `AVCaptureScreenInput` (linked by Zoom `7.2.5 (90525)`). Placing a `preventsCapture = true` layer *above* a live `WKWebView` also leaked the underlying `WKWebView`. Rendering HUD frames directly as `CMSampleBuffer` images inside `AVSampleBufferDisplayLayer(preventsCapture = true)` (with `sharingType = .none` and `hasShadow = false`) prevents capture across `CGDisplayStream`, `AVCaptureScreenInput`, `SCStream`, `SCScreenshotManager`, `CGWindowListCreateImage`, `CGWindowListCreateImageFromArray`, `CGDisplayCreateImage`, and `screencapture -x` while rendering transparently over the underlying desktop in captured frames.
 
 ---
 
