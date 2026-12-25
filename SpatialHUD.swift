@@ -14,7 +14,7 @@ let lock = open(lockPath, O_CREAT | O_WRONLY, 0o600)
 if lock == -1 || flock(lock, LOCK_EX | LOCK_NB) != 0 { exit(0) }
 
 // ============================================================================
-// 2. Capture-Protected Spatial HUD Panel (sharingType = .none + AVSampleBufferDisplayLayer.preventsCapture)
+// 2. Hardware-Isolated Spatial HUD Panel (Compositor-Level Window Virtualization)
 // ============================================================================
 class SpatialPanel: NSPanel {
     var isInteractive = true
@@ -26,18 +26,18 @@ class SpatialPanel: NSPanel {
             backing: .buffered,
             defer: false
         )
-        // Defense-in-depth:
-        // 1) sharingType = .none excludes the panel from SCStream, SCScreenshotManager,
-        //    CGWindowListCreateImage, CGWindowListCreateImageFromArray, CGDisplayCreateImage, and screencapture.
-        // 2) hasShadow = false + NO layer border on contentView ensures zero unprotected pixels leak
-        //    to CGDisplayStream / AVCaptureScreenInput. All HUD visuals (incl. rounded corners & border)
-        //    are rendered exclusively inside AVSampleBufferDisplayLayer with preventsCapture = true.
+        // Excluded from SCStream (ScreenCaptureKit / Safari / Chrome getDisplayMedia),
+        // SCScreenshotManager, CGWindowListCreateImage, CGWindowListCreateImageFromArray,
+        // CGDisplayCreateImage, and /usr/sbin/screencapture -x while staying 100% visible locally.
+        // Note: AVSampleBufferDisplayLayer.preventsCapture = true was reverted (ADR-021) because
+        // macOS 27.2.1 WindowServer blanks it on the physical local display during active Entire Screen sharing.
         sharingType = .none
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        hidesOnDeactivate = false
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = false
+        hasShadow = true
         ignoresMouseEvents = false // Interactive mouse control ON by default (Zero CoderPad Focus Loss)
         isMovable = true
         isMovableByWindowBackground = true
@@ -50,7 +50,9 @@ class SpatialPanel: NSPanel {
         standardWindowButton(.zoomButton)?.isHidden = true
 
         contentView?.wantsLayer = true
-        contentView?.layer?.backgroundColor = NSColor.clear.cgColor
+        contentView?.layer?.cornerRadius = 14
+        contentView?.layer?.masksToBounds = true
+        contentView?.layer?.borderWidth = 2.0
     }
 
     // Guarantee Zero Focus Theft: Never become Key or Main window so browser/CoderPad NEVER loses focus or triggers blur
@@ -58,128 +60,11 @@ class SpatialPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-// Capture-Protected Display Surface:
-// Displays Retina snapshots from an off-screen (orderOut) WKWebView inside an AVSampleBufferDisplayLayer
-// with preventsCapture = true, blocking CGDisplayStream, AVCaptureScreenInput, SCStream, and screenshots.
-class ProtectedHUDView: NSView {
-    let displayLayer = AVSampleBufferDisplayLayer()
-    var currentBorderColor: CGColor = NSColor(red: 0.05, green: 0.55, blue: 0.90, alpha: 0.90).cgColor
-    var currentBorderWidth: CGFloat = 2.0
-    var cornerRadius: CGFloat = 14.0
-    private var lastCGImage: CGImage?
-
-    var onContentClick: ((NSPoint) -> Void)?
-    var onScroll: ((CGFloat, CGFloat) -> Void)?
-
+// Native Hardware Window Dragging Engine (Dual AppKit WindowServer & Real-Time Frame Tracking)
+class DraggableWKWebView: WKWebView {
     private var dragStartMouseLocation: NSPoint?
     private var dragStartWindowOrigin: NSPoint?
     private var isDraggingWindow = false
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.clear.cgColor
-        displayLayer.frame = bounds
-        displayLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-        displayLayer.videoGravity = .resizeAspectFill
-        displayLayer.backgroundColor = NSColor.clear.cgColor
-        displayLayer.isOpaque = false
-        displayLayer.preventsCapture = true
-        layer?.addSublayer(displayLayer)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func layout() {
-        super.layout()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        displayLayer.frame = bounds
-        CATransaction.commit()
-    }
-
-    func presentCGImage(_ cgImage: CGImage) {
-        lastCGImage = cgImage
-        enqueueCompositedFrame(cgImage)
-    }
-
-    func reCompositeCurrentFrame() {
-        guard let cg = lastCGImage else { return }
-        enqueueCompositedFrame(cg)
-    }
-
-    private func enqueueCompositedFrame(_ cgImage: CGImage) {
-        let width = cgImage.width
-        let height = cgImage.height
-        guard width > 0, height > 0 else { return }
-
-        var pb: CVPixelBuffer?
-        let attrs: [String: Any] = [
-            kCVPixelBufferCGImageCompatibilityKey as String: true,
-            kCVPixelBufferCGBitmapContextCompatibilityKey as String: true,
-            kCVPixelBufferIOSurfacePropertiesKey as String: [:]
-        ]
-        guard CVPixelBufferCreate(
-            kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &pb
-        ) == kCVReturnSuccess, let pixelBuffer = pb else { return }
-
-        CVPixelBufferLockBaseAddress(pixelBuffer, [])
-        if let base = CVPixelBufferGetBaseAddress(pixelBuffer) {
-            let bpr = CVPixelBufferGetBytesPerRow(pixelBuffer)
-            let cs = CGColorSpaceCreateDeviceRGB()
-            let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
-            if let ctx = CGContext(data: base, width: width, height: height, bitsPerComponent: 8, bytesPerRow: bpr, space: cs, bitmapInfo: bitmapInfo) {
-                let fullRect = CGRect(x: 0, y: 0, width: width, height: height)
-                ctx.clear(fullRect)
-
-                let scale = max(1.0, CGFloat(width) / max(1.0, bounds.width))
-                let cr = cornerRadius * scale
-                let bw = currentBorderWidth * scale
-                let clipPath = CGPath(roundedRect: fullRect, cornerWidth: cr, cornerHeight: cr, transform: nil)
-
-                ctx.saveGState()
-                ctx.addPath(clipPath)
-                ctx.clip()
-                ctx.draw(cgImage, in: fullRect)
-                ctx.restoreGState()
-
-                if bw > 0 {
-                    let inset = bw / 2.0
-                    let strokeRect = fullRect.insetBy(dx: inset, dy: inset)
-                    let strokePath = CGPath(roundedRect: strokeRect, cornerWidth: max(0, cr - inset), cornerHeight: max(0, cr - inset), transform: nil)
-                    ctx.addPath(strokePath)
-                    ctx.setStrokeColor(currentBorderColor)
-                    ctx.setLineWidth(bw)
-                    ctx.strokePath()
-                }
-            }
-        }
-        CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
-
-        var fmt: CMVideoFormatDescription?
-        guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: pixelBuffer, formatDescriptionOut: &fmt) == noErr,
-              let formatDesc = fmt else { return }
-
-        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 60), presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
-        var sb: CMSampleBuffer?
-        guard CMSampleBufferCreateReadyWithImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: pixelBuffer, formatDescription: formatDesc, sampleTiming: &timing, sampleBufferOut: &sb) == noErr,
-              let sampleBuffer = sb else { return }
-
-        if let arr = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: true) {
-            let dict = unsafeBitCast(CFArrayGetValueAtIndex(arr, 0), to: CFMutableDictionary.self)
-            CFDictionarySetValue(
-                dict,
-                Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
-                Unmanaged.passUnretained(kCFBooleanTrue).toOpaque()
-            )
-        }
-
-        if displayLayer.sampleBufferRenderer.status == .failed {
-            displayLayer.sampleBufferRenderer.flush()
-        }
-        displayLayer.preventsCapture = true
-        displayLayer.sampleBufferRenderer.enqueue(sampleBuffer)
-    }
 
     // Receive first click immediately even when window is not key/active
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
@@ -188,16 +73,16 @@ class ProtectedHUDView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         let loc = convert(event.locationInWindow, from: nil)
-        let topY = bounds.height - loc.y
+        // In WKWebView (isFlipped == true):
         // Top 85px is the HUD drag-bar & header, bottom 40px is the footer: initiate native window drag
-        if topY <= 85 || topY >= (bounds.height - 40) {
+        if loc.y <= 85 || loc.y >= (bounds.height - 40) {
             isDraggingWindow = true
             dragStartMouseLocation = NSEvent.mouseLocation
             dragStartWindowOrigin = window?.frame.origin
             return
         }
         isDraggingWindow = false
-        onContentClick?(NSPoint(x: loc.x, y: topY))
+        super.mouseDown(with: event)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -208,6 +93,7 @@ class ProtectedHUDView: NSView {
             win.setFrameOrigin(NSPoint(x: startOrigin.x + deltaX, y: startOrigin.y + deltaY))
             return
         }
+        super.mouseDragged(with: event)
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -215,16 +101,9 @@ class ProtectedHUDView: NSView {
             isDraggingWindow = false
             dragStartMouseLocation = nil
             dragStartWindowOrigin = nil
+            return
         }
-    }
-
-    override func scrollWheel(with event: NSEvent) {
-        let factor: CGFloat = event.hasPreciseScrollingDeltas ? 1.0 : 12.0
-        let dx = -event.scrollingDeltaX * factor
-        let dy = -event.scrollingDeltaY * factor
-        if abs(dx) > 0.01 || abs(dy) > 0.01 {
-            onScroll?(dx, dy)
-        }
+        super.mouseUp(with: event)
     }
 }
 
@@ -459,19 +338,11 @@ class GeminiRESTEngine {
 // ============================================================================
 // 4. Autonomous Multimodal Application Controller (Apple Silicon M5 Pro)
 // ============================================================================
-class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, SCStreamOutput {
+class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStreamOutput {
     var panel: SpatialPanel!
-    var protectedView: ProtectedHUDView!
-    var renderPanel: NSPanel!
-    var webView: WKWebView!
+    var webView: DraggableWKWebView!
     var opacity: CGFloat = 1.0
     var questionBuffer = ""
-
-    private var isSnapshotting = false
-    private var needsAnotherSnapshot = false
-    private var snapshotWorkItem: DispatchWorkItem?
-    private var streamRefreshTimer: Timer?
-    private var pulseTimer: Timer?
 
     // High-Resolution Latency Telemetry, Multi-Turn History & Streaming State
     var solveStartTime: Date?
@@ -548,39 +419,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
     func applicationDidFinishLaunching(_ n: Notification) {
         NSApp.setActivationPolicy(.accessory)
         let s = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let hudRect = NSRect(x: s.maxX - 560, y: s.maxY - 740, width: 540, height: 720)
-        panel = SpatialPanel(rect: hudRect)
-        panel.delegate = self
+        panel = SpatialPanel(rect: NSRect(x: s.maxX - 560, y: s.maxY - 740, width: 540, height: 720))
         panel.alphaValue = opacity
-
-        // Visible window hosts ONLY the capture-protected AVSampleBufferDisplayLayer view
-        protectedView = ProtectedHUDView(frame: panel.contentView!.bounds)
-        protectedView.autoresizingMask = [.width, .height]
-        protectedView.onContentClick = { [weak self] pt in self?.forwardContentClick(topLeftPoint: pt) }
-        protectedView.onScroll = { [weak self] dx, dy in self?.forwardScroll(dx: dx, dy: dy) }
-        panel.contentView?.addSubview(protectedView)
         updateBorder()
-
-        // Off-screen WebKit engine (never ordered on screen -> zero WindowServer pixels to leak!)
-        renderPanel = NSPanel(
-            contentRect: NSRect(x: -20000, y: -20000, width: hudRect.width, height: hudRect.height),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        renderPanel.sharingType = .none
-        renderPanel.ignoresMouseEvents = true
-        renderPanel.isOpaque = false
-        renderPanel.backgroundColor = .clear
-        renderPanel.orderOut(nil)
 
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .nonPersistent()
-        webView = WKWebView(frame: renderPanel.contentView!.bounds, configuration: cfg)
+
+        webView = DraggableWKWebView(frame: panel.contentView!.bounds, configuration: cfg)
         webView.autoresizingMask = [.width, .height]
         webView.navigationDelegate = self
-        webView.setValue(false, forKey: "drawsBackground")
-        renderPanel.contentView?.addSubview(webView)
+        webView.setValue(false, forKey: "drawsBackground") // Transparent window backing
+        panel.contentView?.addSubview(webView)
 
         setupHotkeys()
         renderIdleHUD()
@@ -606,155 +456,34 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         let themeName = AppDelegate.isDaylightTheme() ? "Daylight (Light Glass)" : "Night (Dark Glass)"
         let activeModel = GeminiRESTEngine.resolvedPreferredModel()
         print("🚀 CortexGlass Online: Direct Gemini REST Engine ACTIVE (\(activeModel)). Mode: \(currentMode.label)")
-        print("🛡️ Display Protection: AVSampleBufferDisplayLayer.preventsCapture = true + sharingType = .none (off-screen WKWebView)")
         print("🌓 Theme Engine: Synced with MacBook Pro System Appearance & Schedule -> \(themeName)")
         print("🖱️  Mouse Control: Drag top header to move, drag edges to resize, trackpad to scroll (Zero CoderPad Focus Loss)")
         print("⌨️  Hotkeys: Opt+S (Record), Opt+Return (Stop & Solve), Opt+Down/Up (Scroll), Opt+Left/Right (Move), Opt+[/] (Resize), Opt+I (Lock), Opt+O (Quit)")
     }
 
-    func windowDidResize(_ notification: Notification) {
-        guard (notification.object as? NSWindow) == panel, let bounds = panel.contentView?.bounds else { return }
-        if renderPanel != nil {
-            renderPanel.setContentSize(bounds.size)
-            webView.frame = NSRect(origin: .zero, size: bounds.size)
-        }
-        scheduleSnapshot(delay: 0.02)
-    }
-
-    // Dynamic Border Visual Feedback (drawn inside protected AVSampleBufferDisplayLayer frame):
+    // Dynamic Border Visual Feedback:
     func updateBorder() {
         let isDaylight = AppDelegate.isDaylightTheme()
-        let borderColor: CGColor
-        let borderWidth: CGFloat
         if isSessionRecording {
-            borderColor = isDaylight ?
+            panel.contentView?.layer?.borderColor = isDaylight ?
                 NSColor(red: 0.88, green: 0.20, blue: 0.15, alpha: 1.0).cgColor :
                 NSColor(red: 0.95, green: 0.35, blue: 0.15, alpha: 1.0).cgColor // ACTIVE RECORDING
-            borderWidth = 2.5
+            panel.contentView?.layer?.borderWidth = 2.5
         } else if isSolving {
-            borderColor = isDaylight ?
+            panel.contentView?.layer?.borderColor = isDaylight ?
                 NSColor(red: 0.85, green: 0.60, blue: 0.05, alpha: 1.0).cgColor :
                 NSColor(red: 1.0, green: 0.78, blue: 0.15, alpha: 1.0).cgColor // SOLVING
-            borderWidth = 2.5
+            panel.contentView?.layer?.borderWidth = 2.5
         } else if !panel.isInteractive {
             // Locked click-through mode: subtle semi-transparent border
-            borderColor = isDaylight ?
+            panel.contentView?.layer?.borderColor = isDaylight ?
                 NSColor(red: 0.60, green: 0.65, blue: 0.75, alpha: 0.45).cgColor :
                 NSColor(red: 0.40, green: 0.45, blue: 0.55, alpha: 0.45).cgColor
-            borderWidth = 1.5
+            panel.contentView?.layer?.borderWidth = 1.5
         } else {
             // Default interactive mouse control: Mode color (Daylight Sky Blue, etc.)
-            borderColor = currentMode.color
-            borderWidth = 2.0
-        }
-        if protectedView != nil {
-            protectedView.currentBorderColor = borderColor
-            protectedView.currentBorderWidth = borderWidth
-            protectedView.reCompositeCurrentFrame()
-        }
-        updatePulseTimer()
-    }
-
-    // Coalesced Retina Snapshot Pipeline -> Protected AVSampleBufferDisplayLayer
-    func scheduleSnapshot(delay: TimeInterval = 0.016) {
-        snapshotWorkItem?.cancel()
-        let item = DispatchWorkItem { [weak self] in
-            self?.performSnapshot()
-        }
-        snapshotWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
-    }
-
-    private func performSnapshot() {
-        guard webView != nil, protectedView != nil else { return }
-        guard !isSnapshotting else {
-            needsAnotherSnapshot = true
-            return
-        }
-        let targetSize = panel.contentView?.bounds.size ?? .zero
-        guard targetSize.width > 1, targetSize.height > 1 else { return }
-        if renderPanel.contentView?.bounds.size != targetSize {
-            renderPanel.setContentSize(targetSize)
-            webView.frame = NSRect(origin: .zero, size: targetSize)
-        }
-
-        isSnapshotting = true
-        let snapCfg = WKSnapshotConfiguration()
-        snapCfg.rect = NSRect(origin: .zero, size: targetSize)
-        snapCfg.afterScreenUpdates = true
-        webView.takeSnapshot(with: snapCfg) { [weak self] image, _ in
-            guard let self = self else { return }
-            self.isSnapshotting = false
-            if let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-                self.protectedView.presentCGImage(cg)
-            }
-            if self.needsAnotherSnapshot {
-                self.needsAnotherSnapshot = false
-                self.performSnapshot()
-            }
-        }
-    }
-
-    private func updatePulseTimer() {
-        let shouldPulse = isSessionRecording || isSolving
-        if shouldPulse && pulseTimer == nil {
-            pulseTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-                self?.scheduleSnapshot(delay: 0)
-            }
-        } else if !shouldPulse && pulseTimer != nil {
-            pulseTimer?.invalidate()
-            pulseTimer = nil
-        }
-    }
-
-    private func startStreamRefreshTimer() {
-        streamRefreshTimer?.invalidate()
-        streamRefreshTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
-            self?.scheduleSnapshot(delay: 0)
-        }
-    }
-
-    private func stopStreamRefreshTimer() {
-        streamRefreshTimer?.invalidate()
-        streamRefreshTimer = nil
-    }
-
-    private func forwardScroll(dx: CGFloat, dy: CGFloat) {
-        webView.evaluateJavaScript("window.scrollBy({left: \(dx), top: \(dy), behavior: 'auto'});") { [weak self] _, _ in
-            self?.scheduleSnapshot(delay: 0.01)
-        }
-    }
-
-    private func forwardContentClick(topLeftPoint pt: NSPoint) {
-        let js = """
-        (function() {
-            const el = document.elementFromPoint(\(pt.x), \(pt.y));
-            if (!el) return null;
-            const btn = el.closest('.copy-btn, button, a');
-            if (!btn) return null;
-            if (btn.classList && btn.classList.contains('copy-btn')) {
-                const text = window.__rawCopyText || (document.getElementById('code-snippet') ? document.getElementById('code-snippet').innerText : '');
-                btn.click();
-                return { kind: 'copy', text: text };
-            }
-            btn.click();
-            return { kind: 'click', text: '' };
-        })();
-        """
-        webView.evaluateJavaScript(js) { [weak self] result, _ in
-            guard let self = self, let dict = result as? [String: Any], let kind = dict["kind"] as? String else { return }
-            if kind == "copy", let text = dict["text"] as? String, !text.isEmpty {
-                let pb = NSPasteboard.general
-                pb.clearContents()
-                pb.setString(text, forType: .string)
-                print("📋 Copied \(text.count) chars to clipboard (protected HUD).")
-                self.scheduleSnapshot(delay: 0.02)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.65) { [weak self] in
-                    self?.scheduleSnapshot(delay: 0)
-                }
-            } else {
-                self.scheduleSnapshot(delay: 0.03)
-            }
+            panel.contentView?.layer?.borderColor = currentMode.color
+            panel.contentView?.layer?.borderWidth = 2.0
         }
     }
 
@@ -788,7 +517,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         screenDebounceWorkItem?.cancel()
         try? FileManager.default.removeItem(atPath: "/tmp/cortex_audio_stream.wav")
 
-        stopStreamRefreshTimer()
         renderIdleHUD()
         print("🔄 Session context, conversation history, audio buffers, and screen caches cleanly purged.")
         updateBorder()
@@ -821,12 +549,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
             if let finalize = pendingFinalRender {
                 pendingFinalRender = nil
                 finalize()
-                return
             } else if !streamingBuffer.isEmpty {
                 setStreamText(streamingBuffer)
             }
         }
-        scheduleSnapshot(delay: 0.02)
     }
 
     func loadContextVault() -> String {
@@ -1454,7 +1180,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
 
             self.streamingBuffer = ""
             self.renderStreamingHUDHeader(mode: activeMode, isFollowUp: isFollowUp, followUpNumber: priorTurnCount)
-            self.startStreamRefreshTimer()
 
             // Step 2: Stream directly from Gemini REST API (gemini-helium default, thinkingLevel: LOW)
             GeminiRESTEngine.shared.streamCompletion(
@@ -1475,7 +1200,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
                     }
                 },
                 onComplete: { fullText, ttft, totalDuration, modelName in
-                    self.stopStreamRefreshTimer()
                     self.appendConversationPair(mode: activeMode, userText: historyUserSummary, modelText: fullText)
                     self.solveCount = self.modeSolveCount(for: self.currentMode)
                     self.isSolving = false
@@ -1497,7 +1221,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
                     print("⏱️ [\(String(format: "%.3f", totalDuration))s] 🏁 Full Solution Complete! TTFT: \(String(format: "%.2f", ttft))s | Total: \(String(format: "%.2f", totalDuration))s (\(modelName))\n")
                 },
                 onError: { err in
-                    self.stopStreamRefreshTimer()
                     self.isSolving = false
                     self.isAwaitingStreamDOM = false
                     self.pendingFinalRender = nil
@@ -2307,11 +2030,8 @@ struct PythonSyntaxHighlighter {
             return
         }
         webView.evaluateJavaScript("if (window.applyFinalCards) { window.applyFinalCards(\(jsonStr)); } else { 'MISSING'; }") { [weak self] res, err in
-            guard let self = self else { return }
             if err != nil || (res as? String) == "MISSING" {
-                self.renderFinalCards(mode: mode, rawText: rawText, modelName: modelName, roundLabel: roundLabel)
-            } else {
-                self.scheduleSnapshot(delay: 0.02)
+                self?.renderFinalCards(mode: mode, rawText: rawText, modelName: modelName, roundLabel: roundLabel)
             }
         }
     }
@@ -2615,8 +2335,8 @@ struct PythonSyntaxHighlighter {
         case 8: panel.alphaValue = panel.alphaValue > 0 ? 0 : opacity
         case 9: toggleInteractive()
         case 10: resetRound()
-        case 11: forwardScroll(dx: 0, dy: 320)
-        case 12: forwardScroll(dx: 0, dy: -320)
+        case 11: webView.evaluateJavaScript("window.scrollBy({top: 320, behavior: 'smooth'});", completionHandler: nil)
+        case 12: webView.evaluateJavaScript("window.scrollBy({top: -320, behavior: 'smooth'});", completionHandler: nil)
         case 13: scaleWindow(0.90) // Opt + [
         case 14: scaleWindow(1.10) // Opt + ]
         case 15: adjustOpacity(-0.10) // Opt + - : Decrease Opacity (more transparent / see-through)
@@ -2653,12 +2373,7 @@ struct PythonSyntaxHighlighter {
             window.__opacityToastTimer = setTimeout(function() { el.style.opacity = '0'; el.style.transform = 'translateY(6px)'; }, 1200);
         })();
         """
-        webView.evaluateJavaScript(js) { [weak self] _, _ in
-            self?.scheduleSnapshot(delay: 0.02)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.55) { [weak self] in
-                self?.scheduleSnapshot(delay: 0)
-            }
-        }
+        webView.evaluateJavaScript(js, completionHandler: nil)
         print("🌓 Spatial HUD Opacity: \(pct)%")
     }
 
@@ -2707,11 +2422,6 @@ struct PythonSyntaxHighlighter {
         f.origin = CGPoint(x: newX, y: newY)
         f.size = CGSize(width: nw, height: nh)
         panel.setFrame(f, display: true, animate: false)
-        if let bounds = panel.contentView?.bounds {
-            renderPanel.setContentSize(bounds.size)
-            webView.frame = NSRect(origin: .zero, size: bounds.size)
-        }
-        scheduleSnapshot(delay: 0.02)
     }
 }
 
