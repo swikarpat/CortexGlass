@@ -117,7 +117,7 @@ struct ConversationTurn: Sendable {
 
 class GeminiRESTEngine {
     static let shared = GeminiRESTEngine()
-    static let defaultModel = "gemini-helium"
+    static let defaultModel = "gemini-3-flash-preview"
     static let defaultThinkingLevel = "LOW"
     private var activeTask: Task<Void, Never>?
 
@@ -192,7 +192,7 @@ class GeminiRESTEngine {
         activeTask = Task.detached(priority: .userInitiated) {
             let preferredModel = GeminiRESTEngine.resolvedPreferredModel()
             var candidateModels = [preferredModel]
-            for fallback in ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash-preview", "gemini-flash-latest"] {
+            for fallback in ["gemini-helium", "gemini-3.6-flash", "gemini-flash-latest", "gemini-3.8-flash"] {
                 if !candidateModels.contains(fallback) { candidateModels.append(fallback) }
             }
             var lastErrorMsg = "Failed to connect"
@@ -218,7 +218,7 @@ class GeminiRESTEngine {
                 var request = URLRequest(url: url)
                 request.httpMethod = "POST"
                 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                request.timeoutInterval = 15.0
+                request.timeoutInterval = 5.0
 
                 var genConfig: [String: Any] = [
                     "temperature": 0.1,
@@ -1181,7 +1181,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             self.streamingBuffer = ""
             self.renderStreamingHUDHeader(mode: activeMode, isFollowUp: isFollowUp, followUpNumber: priorTurnCount)
 
-            // Step 2: Stream directly from Gemini REST API (gemini-helium default, thinkingLevel: LOW)
+            // Step 2: Stream directly from Gemini REST API (gemini-3-flash-preview default, thinkingLevel: LOW)
             GeminiRESTEngine.shared.streamCompletion(
                 systemInstruction: systemInstruction,
                 history: priorHistory,
