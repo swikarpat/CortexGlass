@@ -192,7 +192,7 @@ class GeminiRESTEngine {
         activeTask = Task.detached(priority: .userInitiated) {
             let preferredModel = GeminiRESTEngine.resolvedPreferredModel()
             var candidateModels = [preferredModel]
-            for fallback in ["gemini-helium", "gemini-3.6-flash", "gemini-flash-latest", "gemini-3.8-flash"] {
+            for fallback in ["gemini-3.5-flash-lite", "gemini-helium", "gemini-3.6-flash", "gemini-3.8-flash"] {
                 if !candidateModels.contains(fallback) { candidateModels.append(fallback) }
             }
             var lastErrorMsg = "Failed to connect"
@@ -221,12 +221,12 @@ class GeminiRESTEngine {
                 request.timeoutInterval = 5.0
 
                 var genConfig: [String: Any] = [
-                    "temperature": 0.1,
                     "maxOutputTokens": 4096
                 ]
 
                 let modelLabel: String
                 if model.hasPrefix("gemini-2.5") {
+                    genConfig["temperature"] = 0.1
                     let budget = Int(ProcessInfo.processInfo.environment["GEMINI_THINKING_BUDGET"] ?? "512") ?? 512
                     if budget >= 0 {
                         genConfig["thinkingConfig"] = ["thinkingBudget": budget]
