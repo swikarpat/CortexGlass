@@ -866,7 +866,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
         case .coding:
             return ("🗣️ Thought Out Loud", "💻 Python Implementation", "⏱️ TIME & SPACE COMPLEXITY", "Copy Code", "solution.py")
         case .systemDesign:
-            return ("📐 Scope & Capacity Estimates", "🏗️ Monospace ASCII Architecture", "⚖️ Subsystems & Trade-offs", "Copy Architecture", "architecture.txt")
+            return ("📐 Scope & Clarifications", "🏗️ Step-by-Step ASCII Architecture", "⚖️ Core Choices & Trade-offs", "Copy Architecture", "architecture.txt")
         case .behavioral:
             return ("🎯 Situation & Task (20s Script)", "⚡ Leadership Actions Taken (40s Script)", "📈 Quantified Business Results (15s Script)", "Copy Notes", "snippet.txt")
         case .projectDeepDive:
@@ -976,19 +976,24 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
                 CURRENT SCREEN CONTEXT:
                 \(screenBlock)\(visionNote)
 
+                STYLE RULE:
+                Keep it simple, practical, and easy to defend aloud in a 6+ YoE interview.
+                Avoid unnecessary buzzwords (e.g., Envoy sidecar, Lua scripts, exotic consensus algorithms) unless the interviewer explicitly asked about them.
+
                 OUTPUT EXACTLY:
-                ### 1. ARCHITECTURAL SCOPE & AMENDMENT
-                2 to 3 crisp first-person sentences directly answering the new constraint or question.
+                ### 1. DIRECT AMENDMENT (Read Aloud)
+                2 short first-person sentences directly answering the follow-up in plain English.
 
                 ### 2. UPDATED ASCII ARCHITECTURE
                 ```
-                # Show ONLY the modified subsystem or updated data flow
+                # Keep lines <= 62 chars wide. Show the updated flow with numbered steps (1), (2), (3)...
                 ```
 
-                ### 3. TRADEOFFS & IMPACT
-                - Latency / Throughput Impact: ...
-                - Storage / Bottleneck / Failure Modes: ...
-                - Cost & Operational Trade-offs: ...
+                ### 3. KEY TRADE-OFFS (Short Bullets)
+                3 short bullets (1-2 lines each, plain English):
+                - **What Changes:** ...
+                - **Pros / Why:** ...
+                - **Main Risk / Trade-off:** ...
                 """
             }
             return """
@@ -996,19 +1001,45 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             SCREEN CONTEXT:
             \(screenBlock)\(visionNote)
 
+            STYLE RULE (VERY IMPORTANT):
+            - Keep the answer simple, realistic, and easy to defend aloud in a 6+ YoE SWE interview.
+            - Use realistic scale (e.g., 10k-50k RPS, not 1M RPS unless requested) and honest rough memory math (e.g., ~100 bytes per Redis entry including key/metadata).
+            - AVOID baiting tough deep-dives with buzzwords you don't need (do NOT drop Envoy sidecar, Lua scripts, thundering herd, gossip protocol, CRDTs, etc. unless asked).
+
             OUTPUT EXACTLY:
-            ### 1. ARCHITECTURAL SCOPE & CAPACITY ESTIMATES
-            2 to 3 sentences establishing core capacity estimates (QPS/TPS, read/write ratio, bandwidth, storage) and latency SLAs (p99 < 20ms).
+            ### 1. SCOPE & CLARIFICATIONS
+            2 short sentences stating simple assumptions (scale, latency target, main goal) followed by 1 natural clarifying question to ask the interviewer first.
 
-            ### 2. MONOSPACE ASCII ARCHITECTURE
+            ### 2. STEP-BY-STEP ASCII ARCHITECTURE
+            Draw a clean, detailed top-to-bottom ASCII diagram (max 62 chars per line so it never wraps) with numbered steps (1), (2), (3)... showing:
+            - Client -> Load Balancer -> API Gateway / Core Service
+            - Config/Rules DB and Cache/DB lookup arrows
+            - Explicit Allow vs Reject branch (e.g., HTTP 429 or error path when applicable)
+            - Downstream Backend Services + Async Logs / Metrics
             ```
-            [Client] --> [API Gateway / LB] --> [Microservices] --> [Datastore / Cache]
+            [ Client ]
+                | (1) HTTPS Request
+                v
+            [ Load Balancer ]
+                |
+                v
+            [ API Gateway / Service ] ---(2) rules---> [ Config DB ]
+                |                  \\
+                | (3) check/read    \\ (4a) reject
+                v                    v
+            [ Redis / Primary DB ]  [ Error / 429 ]
+                |
+                | (4b) allow / continue
+                v
+            [ Backend Services ] --(5) async--> [ Logs / Metrics ]
             ```
 
-            ### 3. CORE SUBSYSTEMS & DISTRIBUTED TRADEOFFS
-            - Storage & Sharding Keys: Partition key selection, hot-partition mitigation.
-            - Caching Strategy: Cache-aside vs write-through, eviction policy, stampede mitigation.
-            - Failure Modes & Resilience: Circuit breakers, idempotency, backpressure.
+            ### 3. CORE CHOICES & TRADE-OFFS
+            4 SHORT, easy-to-scan bullets (1-2 lines each, plain English):
+            - **Main Approach / Algorithm:** Simple standard choice and 1-line why.
+            - **Storage & Key:** Where data lives, simple key/partitioning, and TTL/expiry.
+            - **Failure Handling:** Simple fallback (e.g., fail-open vs fail-closed) and why.
+            - **Main Trade-off:** Plain-English pro vs con (e.g., speed/simplicity vs strict global accuracy).
             """
 
         case .behavioral:
@@ -1515,7 +1546,8 @@ struct PythonSyntaxHighlighter {
         .speech-bullets { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; }
         .speech-bullets li { position: relative; padding-left: 20px; font-size: 13.5px; line-height: 1.55; color: var(--speech-text); }
         .speech-bullets li::before { content: "●"; position: absolute; left: 2px; top: 0px; color: var(--accent); font-size: 11px; }
-        pre { background: var(--code-bg); border: 1px solid var(--code-border); border-radius: 8px; padding: 12px 14px; overflow-x: auto; font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace; font-size: 12.5px; line-height: 1.5; color: var(--code-text); }
+        pre { background: var(--code-bg); border: 1px solid var(--code-border); border-radius: 8px; padding: 12px 14px; overflow-x: auto; font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace; font-size: 11.5px; line-height: 1.48; color: var(--code-text); }
+        .inline-code { font-family: 'SF Mono', Menlo, monospace; font-size: 11.5px; padding: 1px 5px; border-radius: 4px; background: var(--hk-bg); border: 1px solid var(--hk-border); color: var(--code-text); }
         .code-container { background: var(--code-bg); border: 1px solid var(--code-border); border-radius: 8px; padding: 10px 0; overflow-x: auto; font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace; font-size: 12px; line-height: 1.55; color: var(--code-text); }
         .code-line { display: flex; align-items: baseline; padding: 1px 12px; min-height: 19px; }
         .code-line:hover { background: var(--line-hover-bg); }
@@ -1815,6 +1847,7 @@ struct PythonSyntaxHighlighter {
             function renderInlineJS(s) {
                 let esc = escapeHtmlJS(s);
                 esc = esc.replace(/\\*\\*([^*]+)\\*\\*/g, '<strong style="color: var(--accent); font-weight: 700;">$1</strong>');
+                esc = esc.replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
                 return esc.replace(/\\n/g, "<br>");
             }
 
@@ -2213,6 +2246,13 @@ struct PythonSyntaxHighlighter {
                 let inside = String(escaped[r1.upperBound..<r2.lowerBound])
                 let replacement = "<strong style=\"color: var(--accent); font-weight: 700;\">\(inside)</strong>"
                 let fullRange = r1.lowerBound..<escaped.index(r2.lowerBound, offsetBy: 2)
+                escaped.replaceSubrange(fullRange, with: replacement)
+            }
+            while let c1 = escaped.range(of: "`"),
+                  let c2 = escaped.range(of: "`", range: c1.upperBound..<escaped.endIndex) {
+                let inside = String(escaped[c1.upperBound..<c2.lowerBound])
+                let replacement = "<code class=\"inline-code\">\(inside)</code>"
+                let fullRange = c1.lowerBound..<escaped.index(c2.lowerBound, offsetBy: 1)
                 escaped.replaceSubrange(fullRange, with: replacement)
             }
             return escaped.replacingOccurrences(of: "\n", with: "<br>")
