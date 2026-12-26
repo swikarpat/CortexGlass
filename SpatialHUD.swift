@@ -1064,15 +1064,23 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
                 SCREEN CONTEXT:
                 \(screenBlock)\(visionNote)
 
+                STYLE RULE:
+                - Focus on behavior, communication, ownership, and judgment in plain, natural first-person English.
+                - Keep light, realistic SWE context (e.g., latency SLA, API contract, release plan), but avoid low-level plumbing/file-path jargon unless asked.
+                - Do NOT invent ungrounded numbers or days; use metrics only if they come from Ground Truth Context, otherwise keep the outcome qualitative.
+
                 OUTPUT EXACTLY:
                 ### 1. DIRECT FOLLOW-UP ANSWER (15s Script)
-                Crisp first-person response addressing the exact follow-up.
+                1-2 crisp, human first-person sentences directly answering the follow-up.
 
                 ### 2. CONCRETE ACTIONS & DECISIONS (30s Script)
-                2 to 3 specific engineering decisions, trade-offs, or leadership actions I took.
+                EXACTLY 3 short bullets (1-2 lines each, starting with '- '):
+                - **Decision / Step:** ...
+                - **Collaboration / Communication:** ...
+                - **What Kept It Safe / Practical:** ...
 
                 ### 3. OUTCOME & LESSON LEARNED (15s Script)
-                Concrete result, metric, or what I would do differently today.
+                1-2 short sentences with the outcome (real metric only if grounded) and what I took away.
                 """
             }
             return """
@@ -1080,15 +1088,23 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             SCREEN CONTEXT:
             \(screenBlock)\(visionNote)
 
+            STYLE RULE:
+            - Focus on how I behaved, communicated, owned the problem, and collaborated with people across teams.
+            - Use plain, natural, conversational first-person English. Include light SWE context so it sounds authentic, NOT deep low-level plumbing (avoid file paths, socket names, or dense kernel/infra jargon unless asked).
+            - Use real projects and metrics ONLY when directly present in Ground Truth Context — NEVER fabricate numbers, dollar figures, or timeline claims. If no exact project matches cleanly, give a realistic general SWE behavioral example phrased simply so I can adapt it.
+
             OUTPUT EXACTLY IN STRUCTURED STAR FORMAT:
             ### 1. SITUATION & TASK (20s Script)
-            High-stakes business crisis or technical constraint.
+            2-3 short, natural sentences setting the scene, the people/team dynamic, and what I was responsible for.
 
             ### 2. LEADERSHIP ACTIONS TAKEN (40s Script)
-            3 concrete engineering leadership actions I personally spearheaded.
+            EXACTLY 3 short bullets (1-2 lines each, starting with '- '):
+            - **Ownership / Alignment:** ...
+            - **Execution / Unblocking:** ...
+            - **Communication / Follow-Through:** ...
 
             ### 3. QUANTIFIED BUSINESS RESULTS (15s Script)
-            Concrete revenue protected, fraud loss reduction, or cost savings achieved.
+            2 short sentences: the real outcome (use a metric ONLY if grounded in context; otherwise describe the team/delivery impact clearly) plus 1 brief lesson learned.
             """
 
         case .projectDeepDive:
