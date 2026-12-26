@@ -911,7 +911,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
         ALWAYS output EXACTLY 3 sections headed by `### 1.`, `### 2.`, and `### 3.`.
         """
 
-        if mode == .projectDeepDive || mode == .behavioral {
+        if mode == .systemDesign {
+            sys += """
+
+
+            CORE SYSTEM DESIGN PATTERNS (recognize which 1-3 fit, start with the simplest working tool, and do not over-engineer):
+            1. Scaling Reads: Indexes/denormalize -> read replicas (watch lag) -> Redis cache (watch staleness/hot key) + CDN.
+            2. Scaling Writes: Shard by access pattern (avoid hot shards like country); queue/batch/load-shed bursts.
+            3. Contention (booking/bidding/last seat): Solve in ONE relational DB first (conditional update, row lock, or optimistic lock + retry); avoid splitting DBs prematurely.
+            4. Large Blobs (video/files): Pre-signed S3 upload URL (chunked direct upload) + CDN signed download URL + S3 event notification to update DB.
+            5. Long-Running Tasks (transcoding/reports): Return Job ID immediately -> queue + worker pool + retries/DLQ (stay synchronous if <200ms).
+            6. Real-Time Updates (chat/progress): Start with polling -> SSE (1-way) -> WebSockets (2-way) + Pub/Sub (consistent routing for stateful docs).
+            7. Multi-Step Workflows (hours/days): Durable workflow engine (Temporal / AWS Step Functions) instead of hand-rolled cron/status columns.
+            8. Proximity Search (Uber/Yelp): Built-in geo index (PostGIS / Redis Geo / Elasticsearch geo); skip if <1,000 rows.
+            """
+        } else if mode == .projectDeepDive || mode == .behavioral {
             let vault = loadContextVault()
             if !vault.isEmpty {
                 sys += "\n\nGROUND TRUTH CONTEXT (My technical career history, projects, and numbers):\n\(vault)"
@@ -1008,7 +1022,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
 
             OUTPUT EXACTLY:
             ### 1. SCOPE & CLARIFICATIONS
-            2 short sentences stating simple assumptions (scale, latency target, main goal) followed by 1 natural clarifying question to ask the interviewer first.
+            2 short sentences naming the 1-3 matching pattern(s) and simple assumptions (realistic scale, latency target, main goal), followed by 1 natural clarifying question to ask the interviewer first.
 
             ### 2. STEP-BY-STEP ASCII ARCHITECTURE
             Draw a clean, detailed top-to-bottom ASCII diagram (max 62 chars per line so it never wraps) with numbered steps (1), (2), (3)... showing:
