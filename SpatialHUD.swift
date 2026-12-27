@@ -883,10 +883,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
     func buildSystemInstruction(mode: Mode) -> String {
         if mode == .coding {
             return """
-            ROLE: Senior Software Engineer in a live technical coding interview on CoderPad.
-            LANGUAGE: Always write Python 3 (matching the function signature shown on screen).
+            ROLE: Senior Software Engineer in a live technical coding interview (CoderPad, CodePair, or multi-file Python repo).
+            LANGUAGE: Always write Python 3 (matching existing class, method, and helper signatures shown on screen).
             STYLE: Write in clean first-person ("I"). Never output meta-commentary or dense essays.
-            MULTI-TURN RULE: If prior turns exist in this conversation, treat the latest message as a follow-up amendment — remember your earlier solution, variable names, and trade-offs, and patch only what changed instead of rewriting unchanged working code.
+            SKEPTICISM RULE: Be technically honest — do NOT blindly agree with a flawed idea or buggy snippet. Actively check subtle bugs (<= vs <, empty strings, self-match like substring == word, off-by-one, mutation) and hidden Python costs (string slicing s[i:j] is O(M) copy, `x in list` is O(N), repeated allocations).
+            MULTI-TURN RULE: If prior turns exist and the latest message modifies the same problem/repo, patch only what changed instead of rewriting unchanged working code. If the screen/audio clearly switches to a completely different coding problem, solve the new problem cleanly from scratch.
 
             CRITICAL INSTRUCTION FOR "THOUGHT OUT LOUD":
             Format Section 1 as EXACTLY 3 clear bullet points (each starting with '- ', 1-2 punchy conversational sentences to speak aloud).
@@ -899,7 +900,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
 
             ### 2. PYTHON IMPLEMENTATION
             ```python
-            # Clean, minimal, production-grade Python 3 code (or targeted patch on follow-up).
+            # Clean, minimal Python 3 solution or targeted patch matching existing repo helpers.
             ```
 
             ### 3. TIME & SPACE COMPLEXITY
@@ -953,23 +954,31 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             let label = isFollowUp ? "INTERVIEWER FOLLOW-UP QUERY" : "INTERVIEWER AUDIO"
             let bullets = isFollowUp
                 ? """
-                - **Follow-up Adaptation:** Directly address the new constraint and explain the algorithmic adjustment preserving optimal complexity.
-                - **Targeted Patch:** Specify the exact function or lines to update without rewriting unchanged code.
-                - **Discuss Aloud:** 1 natural collaborative check-in before updating.
+                - **Follow-up / Root Cause:** Directly address the new constraint, failing test, or bug (push back plainly if a proposed idea is flawed).
+                - **Targeted Patch:** Specify the exact function/lines to change reusing existing helpers (or full clean code if it is a brand-new problem).
+                - **Discuss Aloud (or Built-in AI Prompt):** 1 natural collaborative check-in — OR, if an AI assistant chat pane is visible on screen, 1 short unbiased prompt I can ask it.
                 """
                 : """
-                - **Approach & Complexity:** Chosen optimal approach, why it is optimal, and target Big-O time and space.
-                - **Mechanism & Edge Cases:** Core data structure/pointer logic and how boundaries, duplicates, or empty inputs are handled.
-                - **Discuss Aloud:** 1 natural collaborative question confirming alignment before coding.
+                - **Approach / Root Cause:** Name the optimal approach (for a new problem), exact bug (for debugging/failing tests or `?` assertions), or real bottleneck incl. hidden Python slicing/lookup costs (for optimization).
+                - **Mechanism & Edge Cases:** Core logic, helper reuse, and traps (<= vs <, empty inputs, duplicates, self-matches, mutation).
+                - **Discuss Aloud (or Built-in AI Prompt):** 1 natural collaborative question confirming alignment — OR, if an AI assistant chat pane is visible on screen, 1 short unbiased prompt I can ask it.
                 """
-            let codeHint = isFollowUp ? "# Only the modified function or patched lines" : "# Clean, minimal Python 3 solution matching CoderPad signature"
+            let codeHint = isFollowUp
+                ? "# Only the modified function/lines (or full solution if a new problem)"
+                : "# Clean Python 3 solution OR minimal targeted patch reusing existing repo helpers"
             return """
-            \(isFollowUp ? "FOLLOW-UP AMENDMENT TO PREVIOUS CODING SOLUTION." : "NEW CODING PROBLEM.")
+            \(isFollowUp ? "FOLLOW-UP OR NEW CODING TURN." : "AUTO-DETECT CODING TASK (New Problem / Bug Fix / Optimization / Code Review).")
             \(label):
             \(spokenBlock)
 
-            CURRENT SCREEN / CODERPAD OCR:
+            CURRENT SCREEN / CODERPAD / REPO OCR:
             \(screenBlock)\(visionNote)
+
+            AUTO-DETECT TASK TYPE:
+            - **New DSA / LeetCode problem:** Optimal, minimal Python 3 solution matching the signature.
+            - **Debug / Fix existing repo or failing test (incl. `?` expected values):** Pinpoint the exact root cause and output only the minimal targeted patch preserving existing class/helper names.
+            - **Optimize slow / failing scale test:** Call out the real bottleneck (e.g., Python slicing s[i:j] O(M), `in list` O(N)), implement the faster version reusing existing helpers, and show `Old: O(...) -> New: O(...)` in Section 3.
+            - **Code review / AI-assisted round:** Summarize in 1-2 crisp sentences, flag real flaws honestly, and give 1 short unbiased prompt for the built-in AI only if a chat pane is visible.
 
             REQUIRED BULLET STRUCTURE FOR SECTION 1:
             \(bullets)
