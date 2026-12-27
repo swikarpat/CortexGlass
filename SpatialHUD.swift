@@ -353,17 +353,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
     var conversationHistory: [(mode: Mode, turn: ConversationTurn)] = []
     let maxHistoryTurnsPerMode = 10 // 5 user/model pairs per mode
 
-    // 4-Mode Cognitive Routing Engine (Default: Coding / DSA)
+    // 3-Mode Cognitive Routing Engine (Default: Coding / DSA)
     enum Mode {
-        case coding, systemDesign, behavioral, projectDeepDive
+        case coding, systemDesign, behavioralProjects
 
         var color: CGColor {
             let d = AppDelegate.isDaylightTheme()
             switch self {
-            case .coding:          return (d ? NSColor(red: 0.05, green: 0.55, blue: 0.90, alpha: 0.90) : NSColor(red: 0.22, green: 0.74, blue: 0.97, alpha: 0.95)).cgColor
-            case .systemDesign:    return (d ? NSColor(red: 0.50, green: 0.25, blue: 0.85, alpha: 0.90) : NSColor(red: 0.65, green: 0.33, blue: 0.97, alpha: 0.95)).cgColor
-            case .behavioral:      return (d ? NSColor(red: 0.88, green: 0.20, blue: 0.35, alpha: 0.90) : NSColor(red: 0.96, green: 0.25, blue: 0.37, alpha: 0.95)).cgColor
-            case .projectDeepDive: return (d ? NSColor(red: 0.85, green: 0.50, blue: 0.05, alpha: 0.90) : NSColor(red: 0.96, green: 0.62, blue: 0.04, alpha: 0.95)).cgColor
+            case .coding:             return (d ? NSColor(red: 0.05, green: 0.55, blue: 0.90, alpha: 0.90) : NSColor(red: 0.22, green: 0.74, blue: 0.97, alpha: 0.95)).cgColor
+            case .systemDesign:       return (d ? NSColor(red: 0.50, green: 0.25, blue: 0.85, alpha: 0.90) : NSColor(red: 0.65, green: 0.33, blue: 0.97, alpha: 0.95)).cgColor
+            case .behavioralProjects: return (d ? NSColor(red: 0.88, green: 0.20, blue: 0.35, alpha: 0.90) : NSColor(red: 0.96, green: 0.25, blue: 0.37, alpha: 0.95)).cgColor
             }
         }
 
@@ -371,8 +370,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             switch self {
             case .coding: return "Coding / DSA"
             case .systemDesign: return "System Design (ASCII & Scaled Architecture)"
-            case .behavioral: return "Leadership & Behavioral (STAR Method)"
-            case .projectDeepDive: return "AI Concepts & Projects (Multi-Agent, Theory & Retrospectives)"
+            case .behavioralProjects: return "Behavioral, Projects & Concepts"
             }
         }
 
@@ -380,8 +378,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             switch self {
             case .coding: return "CODING / DSA"
             case .systemDesign: return "SYSTEM DESIGN"
-            case .behavioral: return "BEHAVIORAL (STAR)"
-            case .projectDeepDive: return "AI CONCEPTS & PROJECTS"
+            case .behavioralProjects: return "BEHAVIORAL & PROJECTS"
             }
         }
     }
@@ -867,10 +864,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             return ("🗣️ Thought Out Loud", "💻 Python Implementation", "⏱️ TIME & SPACE COMPLEXITY", "Copy Code", "solution.py")
         case .systemDesign:
             return ("📐 Scope & Clarifications", "🏗️ Step-by-Step ASCII Architecture", "⚖️ Core Choices & Trade-offs", "Copy Architecture", "architecture.txt")
-        case .behavioral:
-            return ("🎯 Situation & Task (20s Script)", "⚡ Leadership Actions Taken (40s Script)", "📈 Quantified Business Results (15s Script)", "Copy Notes", "snippet.txt")
-        case .projectDeepDive:
-            return ("🗣️ Direct Verbal Answer (Read Aloud)", "🧠 Core Concepts & Architectural Mechanisms", "📊 Practical Experience & Scale Hook", "Copy Notes", "snippet.txt")
+        case .behavioralProjects:
+            return ("🗣️ Opening Answer / Context", "⚡ Key Actions / Core Points", "📈 Outcome / Practical Takeaway", "Copy Notes", "snippet.txt")
         }
     }
 
@@ -925,7 +920,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             7. Multi-Step Workflows (hours/days): Durable workflow engine (Temporal / AWS Step Functions) instead of hand-rolled cron/status columns.
             8. Proximity Search (Uber/Yelp): Built-in geo index (PostGIS / Redis Geo / Elasticsearch geo); skip if <1,000 rows.
             """
-        } else if mode == .projectDeepDive || mode == .behavioral {
+        } else if mode == .behavioralProjects {
             let vault = loadContextVault()
             if !vault.isEmpty {
                 sys += "\n\nGROUND TRUTH CONTEXT (My technical career history, projects, and numbers):\n\(vault)"
@@ -1056,77 +1051,58 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             - **Main Trade-off:** Plain-English pro vs con (e.g., speed/simplicity vs strict global accuracy).
             """
 
-        case .behavioral:
+        case .behavioralProjects:
             if isFollowUp {
                 return """
-                FOLLOW-UP TO PREVIOUS BEHAVIORAL ANSWER.
+                FOLLOW-UP TO PREVIOUS BEHAVIORAL, PROJECT, OR CONCEPT DISCUSSION.
                 INTERVIEWER FOLLOW-UP: \(spokenBlock)
                 SCREEN CONTEXT:
                 \(screenBlock)\(visionNote)
 
                 STYLE RULE:
-                - Focus on behavior, communication, ownership, and judgment in plain, natural first-person English.
-                - Keep light, realistic SWE context (e.g., latency SLA, API contract, release plan), but avoid low-level plumbing/file-path jargon unless asked.
-                - Do NOT invent ungrounded numbers or days; use metrics only if they come from Ground Truth Context, otherwise keep the outcome qualitative.
+                - Answer in plain, natural, conversational first-person English matching the follow-up intent (behavioral judgment, past project detail, or technical concept/scenario).
+                - Keep light, realistic SWE context (e.g., latency SLA, API contract, release plan, trade-off), avoiding low-level plumbing/file-path jargon unless asked.
+                - Use Ground Truth Context metrics ONLY when directly relevant and present — NEVER fabricate numbers, dollar figures, or timeline claims, and do NOT force unrelated banking metrics into general theory or another team's scenario.
 
                 OUTPUT EXACTLY:
-                ### 1. DIRECT FOLLOW-UP ANSWER (15s Script)
+                ### 1. OPENING ANSWER / CONTEXT
                 1-2 crisp, human first-person sentences directly answering the follow-up.
 
-                ### 2. CONCRETE ACTIONS & DECISIONS (30s Script)
+                ### 2. KEY ACTIONS / CORE POINTS
                 EXACTLY 3 short bullets (1-2 lines each, starting with '- '):
-                - **Decision / Step:** ...
-                - **Collaboration / Communication:** ...
-                - **What Kept It Safe / Practical:** ...
+                - **Decision / Mechanism:** ...
+                - **Collaboration / Trade-off:** ...
+                - **Safety / Practical Step:** ...
 
-                ### 3. OUTCOME & LESSON LEARNED (15s Script)
-                1-2 short sentences with the outcome (real metric only if grounded) and what I took away.
+                ### 3. OUTCOME / PRACTICAL TAKEAWAY
+                1-2 short sentences with the outcome (real metric only if grounded) or practical rule of thumb.
                 """
             }
             return """
-            LEADERSHIP & BEHAVIORAL QUERY: \(spokenBlock)
+            BEHAVIORAL, PROJECT, OR CONCEPT QUERY: \(spokenBlock)
             SCREEN CONTEXT:
             \(screenBlock)\(visionNote)
 
-            STYLE RULE:
-            - Focus on how I behaved, communicated, owned the problem, and collaborated with people across teams.
-            - Use plain, natural, conversational first-person English. Include light SWE context so it sounds authentic, NOT deep low-level plumbing (avoid file paths, socket names, or dense kernel/infra jargon unless asked).
-            - Use real projects and metrics ONLY when directly present in Ground Truth Context — NEVER fabricate numbers, dollar figures, or timeline claims. If no exact project matches cleanly, give a realistic general SWE behavioral example phrased simply so I can adapt it.
+            AUTO-DETECT INTENT (pick the ONE style that best fits the question):
+            - **Behavioral / leadership / conflict / mistake / deadline:** Frame as a natural STAR story focused on how I behaved, owned the problem, communicated, and collaborated across teams.
+            - **Past project walkthrough ("tell me about a project you built"):** Ground directly in my real project, role, and stack from Ground Truth Context.
+            - **Technical concept, AI/ML/DB theory, or hypothetical manager/team scenario:** Answer the concept or scenario directly with clarity and practical SWE judgment.
 
-            OUTPUT EXACTLY IN STRUCTURED STAR FORMAT:
-            ### 1. SITUATION & TASK (20s Script)
-            2-3 short, natural sentences setting the scene, the people/team dynamic, and what I was responsible for.
-
-            ### 2. LEADERSHIP ACTIONS TAKEN (40s Script)
-            EXACTLY 3 short bullets (1-2 lines each, starting with '- '):
-            - **Ownership / Alignment:** ...
-            - **Execution / Unblocking:** ...
-            - **Communication / Follow-Through:** ...
-
-            ### 3. QUANTIFIED BUSINESS RESULTS (15s Script)
-            2 short sentences: the real outcome (use a metric ONLY if grounded in context; otherwise describe the team/delivery impact clearly) plus 1 brief lesson learned.
-            """
-
-        case .projectDeepDive:
-            return """
-            \(isFollowUp ? "FOLLOW-UP TO PREVIOUS AI / ARCHITECTURE / PROJECT DISCUSSION." : "TECHNICAL / AI / ARCHITECTURAL QUERY.")
-            INTERVIEWER QUERY: \(spokenBlock)
-            SCREEN CONTEXT:
-            \(screenBlock)\(visionNote)
-
-            INSTRUCTIONS:
-            - If theoretical/conceptual (Multi-Agent, ReAct loops, LangGraph/CrewAI, tool calling, RAG, vector similarity, fine-tuning vs prompting, latency/eval trade-offs): explain directly with depth and clarity.
-            - If about a past project or system architecture: ground directly in my real-world metrics and stack from Ground Truth Context.
+            STYLE & GROUNDING RULES:
+            - Plain, natural, conversational first-person English ready to say aloud. Include light, realistic SWE context — avoid dense low-level plumbing (file paths, socket names, kernel/SIMD jargon) unless asked.
+            - Use Ground Truth Context metrics ONLY when the question is about my background/past projects OR when a metric genuinely fits. NEVER fabricate numbers, dollar figures, or timeline claims, and NEVER force unrelated banking/HyperRoute metrics into pure theory or another company's scenario. If no vault project matches cleanly, give a realistic general SWE example phrased simply so I can adapt it.
 
             OUTPUT EXACTLY:
-            ### 1. DIRECT VERBAL ANSWER (Read Aloud)
-            2 to 3 crisp, authoritative sentences to say aloud immediately.
+            ### 1. OPENING ANSWER / CONTEXT
+            2-3 short, natural sentences: direct verbal answer (for theory/scenario) OR Situation & Task (for behavioral/project).
 
-            ### 2. CORE CONCEPTS & ARCHITECTURAL MECHANISMS
-            3 to 4 concise bullet points covering under-the-hood mechanisms, key trade-offs, and production tools/frameworks.
+            ### 2. KEY ACTIONS / CORE POINTS
+            EXACTLY 3 short bullets (1-2 lines each, starting with '- '):
+            - For behavioral/project: **Ownership / Alignment:** ..., **Execution / Unblocking:** ..., **Communication / Follow-Through:** ...
+            - For theory/scenario: 3 crisp bullets covering how it works, key trade-offs, and practical production approach.
 
-            ### 3. PRACTICAL EXPERIENCE & SCALE HOOK
-            1 to 2 punchy sentences sharing a practical takeaway, rule of thumb, or real-world metric from production experience.
+            ### 3. OUTCOME / PRACTICAL TAKEAWAY
+            2 short sentences: the real outcome (metric ONLY if grounded in context; otherwise qualitative impact or practical rule of thumb) plus 1 brief lesson learned or takeaway.
             """
         }
     }
@@ -1675,11 +1651,7 @@ struct PythonSyntaxHighlighter {
                 </div>
                 <div style="display: flex; align-items: baseline; gap: 8px;">
                     <span class="hk" style="min-width: 66px; text-align: center;">Opt + 3</span>
-                    <div><strong style="color: var(--accent);">Behavioral / Leadership</strong> — STAR Format (Situation, Actions, Quantified Results)</div>
-                </div>
-                <div style="display: flex; align-items: baseline; gap: 8px;">
-                    <span class="hk" style="min-width: 66px; text-align: center;">Opt + 4</span>
-                    <div><strong style="color: var(--accent);">AI Concepts & Projects</strong> — Multi-Agent, RAG, Theoretical AI & Past Projects</div>
+                    <div><strong style="color: var(--accent);">Behavioral, Projects & Concepts</strong> — Auto-adapts: STAR story, past project, or theory/scenario</div>
                 </div>
             </div>
         </div>
@@ -1719,7 +1691,7 @@ struct PythonSyntaxHighlighter {
             pillHtml: "<div class=\"pill pill-ready\">● READY</div>",
             body: body,
             footerLeft: "SpatialHUD Compositor (sharingType: none)",
-            footerRight: "<span class=\"hk\">Opt + 1..4</span> Modes • <span class=\"hk\">Opt + S</span> Record • <span class=\"hk\">Opt + O</span> Quit"
+            footerRight: "<span class=\"hk\">Opt + 1..3</span> Modes • <span class=\"hk\">Opt + S</span> Record • <span class=\"hk\">Opt + O</span> Quit"
         )
     }
 
@@ -2344,8 +2316,7 @@ struct PythonSyntaxHighlighter {
         // Option + Return      : Stop Session & Solve
         // Option + 1           : Switch to Coding / DSA [DEFAULT]
         // Option + 2           : Switch to System Design
-        // Option + 3           : Switch to Leadership & Behavioral
-        // Option + 4           : Switch to Past Project Retrospective
+        // Option + 3           : Switch to Behavioral, Projects & Concepts (auto-adaptive)
         // Option + O           : Clean Quit Application
         // Option + Z           : Stealth HUD Visibility Toggle
         // Option + I           : Interactive Mouse Toggle
@@ -2365,7 +2336,7 @@ struct PythonSyntaxHighlighter {
         // Option + 7           : Snap Top-Left Corner
         // Option + 8           : Snap Top-Right Corner
         let binds: [(UInt32, Int)] = [
-            (1, kVK_ANSI_S), (2, kVK_Return), (3, kVK_ANSI_1), (4, kVK_ANSI_2), (5, kVK_ANSI_3), (6, kVK_ANSI_4),
+            (1, kVK_ANSI_S), (2, kVK_Return), (3, kVK_ANSI_1), (4, kVK_ANSI_2), (5, kVK_ANSI_3),
             (7, kVK_ANSI_O), (8, kVK_ANSI_Z), (9, kVK_ANSI_I), (10, kVK_ANSI_R), (11, kVK_DownArrow), (12, kVK_UpArrow),
             (13, kVK_ANSI_LeftBracket), (14, kVK_ANSI_RightBracket), (15, kVK_ANSI_Minus), (16, kVK_ANSI_Equal),
             (17, kVK_LeftArrow), (18, kVK_RightArrow), (19, kVK_ANSI_H), (20, kVK_ANSI_L), (21, kVK_ANSI_K), (22, kVK_ANSI_J),
@@ -2399,8 +2370,7 @@ struct PythonSyntaxHighlighter {
         case 2: stopSessionAndSolve()
         case 3: switchMode(.coding)
         case 4: switchMode(.systemDesign)
-        case 5: switchMode(.behavioral)
-        case 6: switchMode(.projectDeepDive)
+        case 5: switchMode(.behavioralProjects)
         case 7: cleanQuit()
         case 8: panel.alphaValue = panel.alphaValue > 0 ? 0 : opacity
         case 9: toggleInteractive()
