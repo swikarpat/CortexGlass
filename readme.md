@@ -43,17 +43,17 @@ The architecture bridges low-level macOS system APIs (`ScreenCaptureKit`, `Carbo
 * **Inference Target:** Hardware-accelerated `whisper.cpp` (`ggml-base.en.bin`) utilizing 8 performance cores on Apple Silicon M5 Pro for sub-200ms spoken question transcription.
 
 ### 7. Anti-Thrashing Screen OCR & Algorithmic Anchoring
-* **Trigger Isolation:** Autonomous screen diffing loops and character-delta triggers are disabled to eliminate UI thrashing and premature refreshes while the candidate types in CoderPad.
+* **Trigger Isolation:** Autonomous screen diffing loops and character-delta triggers are disabled to eliminate UI thrashing and premature refreshes while the candidate types in website.
 * **Controlled OCR Snapshots:** Screen OCR (`captureScreenText()`) is exclusively invoked:
   1. As a context snapshot when stopping an active session recording (`Option + Return: Stop & Solve`), OR
   2. As a direct single-shot screen capture when `Option + Return` is pressed without an active recording.
-* **Algorithmic Anchoring Mandate:** Generative synthesis strictly preserves the candidate's existing algorithmic strategy, data structures, and naming conventions in CoderPad, preventing disruptive paradigm shifts.
+* **Algorithmic Anchoring Mandate:** Generative synthesis strictly preserves the candidate's existing algorithmic strategy, data structures, and naming conventions in website, preventing disruptive paradigm shifts.
 
 ### 8. Explicit Mode Routing & Live Prompt Synthesis
-* **Interview Mode Engine (Coding Locked as Default):** The system initializes to **Coding / DSA** by default with autonomous switching disabled to prevent accidental prompt mutations. The candidate explicitly switches formats via dedicated numeric Carbon hotkeys:
-  - **Option + 1 (Coding / DSA - Default):** Ultra-lean prompt synthesis (~200 tokens) with `ContextVault.md` and base instructions completely stripped; delivers immediate verbal talking points (restate problem, 2 edge cases, optimal approach with Big-O intuition), clean Python 3 implementation matching CoderPad signature, and 1-sentence complexity analysis in sub-second streaming latency. Includes a dedicated lean follow-up template for amendments.
-  - **Option + 2 (System Design):** Capacity estimates, monospace ASCII architecture topology (optimized for Excalidraw / whiteboard), storage sharding, caching strategies, and resilience trade-offs.
-  - **Option + 3 (Leadership & Behavioral):** Structured STAR methodology (Situation & Task 20s, 3 Leadership Actions 40s, Quantified Business Results 15s).
+* **Meeting Mode Engine (Tech Locked as Default):** The system initializes to **Tech** by default with autonomous switching disabled to prevent accidental prompt mutations. The candidate explicitly switches formats via dedicated numeric Carbon hotkeys:
+  - **Option + 1 (Tech - Default):** Ultra-lean prompt synthesis (~200 tokens) with `ContextVault.md` and base instructions completely stripped; delivers immediate verbal talking points (restate problem, 2 edge cases, optimal approach with Big-O intuition), and 1-sentence complexity analysis in sub-second streaming latency. Includes a dedicated lean follow-up template for amendments.
+  - **Option + 2 (System Architect):** Capacity estimates, monospace ASCII architecture topology (optimized for Excalidraw / whiteboard), storage sharding, caching strategies, and resilience trade-offs.
+  - **Option + 3 (Leadership):** Structured Scenarios of situations, task and actions
   - **Option + 4 (Past Project Retrospective):** Anchors strictly on `ContextVault.md` ground truth ($40M+ wire fraud, 10M+ sessions, 50k+ TPS), monospace ASCII architecture diagrams, production incident retrospective, and accepted trade-offs.
 * **Streamlined Control Hotkeys:**
   - `Option + S`: Start Session Recording (Listening & Watching, vivid Amber/Red border, caches baseline screen OCR)
@@ -62,11 +62,11 @@ The architecture bridges low-level macOS system APIs (`ScreenCaptureKit`, `Carbo
   - `Option + Z`: Stealth HUD Visibility Toggle (Alpha 0.0 <-> 1.0)
   - `Option + I`: Interactive Click-Through Toggle (Click-through pass-through <-> Scrollable HUD)
   - `Option + R`: Silent DOM & Memory Reset (Purges session buffers & resets chat)
-  - *Full Dead-Key Suppression:* Absorbs all other `Option + Key` combinations at the OS level to prevent accidental character leaks (`®`, `´`, `π`, `å`, `œ`, `≈`) into CoderPad while preserving `Option + Left/Right/Up/Down` for native cursor navigation.
+  - *Full Dead-Key Suppression:* Absorbs all other `Option + Key` combinations at the OS level to prevent accidental character leaks (`®`, `´`, `π`, `å`, `œ`, `≈`) into website while preserving `Option + Left/Right/Up/Down` for native cursor navigation.
 
 ### 9. Unified Full-Desktop Vision Engine & Zero-Focus Navigation
 * **Unified Full-Screen OCR (`SpatialVision.swift`):** Eliminates rigid split-pane boundary heuristics (`midX <= 0.52`). Captures full Retina displays, sorts candidate lines strictly top-to-bottom (`$0.box.midY > $1.box.midY`), and deduplicates scrolling frames to support any browser layout or side/bottom console drawer.
-* **Zero-Focus Remote HUD Navigation:** To prevent `window.onblur` focus-theft flags on proctored platforms (HackerRank, CoderPad):
+* **Zero-Focus Remote HUD Navigation:** To prevent `window.onblur` focus-theft flags on websites:
   - **Remote JS Scrolling:** `Option + Down` (+350px) / `Option + Up` (-350px) injects DOM smooth scrolling into `WKWebView` without window activation.
   - **In-Place Window Scaling:** `Option + ]` (1.10x) / `Option + [` (0.90x) anchored to top/right margins using AppKit `setFrame` without stealing key focus.
   - **Stealth Opacity Controls:** `Option + =` (+0.10) / `Option + -` (-0.10) dynamically scales alpha between 20% stealth and 100% full clarity. `Option + Z` toggles visibility instantly.
