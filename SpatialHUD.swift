@@ -405,7 +405,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
         }
     }
 
-    // Manual Session Recording State, 5s Pre-Roll Buffer & Multi-Turn Counter
+    // Manual Session Recording State, 10s Pre-Roll Buffer & Multi-Turn Counter
     var isSessionRecording: Bool = false
     var isAudioListening = true
     var speechDuration: Double = 0
@@ -644,8 +644,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             }
         } else {
             preRollBuffer.append(contentsOf: chunk)
-            if preRollBuffer.count > 80000 {
-                preRollBuffer.removeFirst(preRollBuffer.count - 80000)
+            if preRollBuffer.count > 160000 {
+                preRollBuffer.removeFirst(preRollBuffer.count - 160000)
             }
         }
     }
@@ -1748,7 +1748,7 @@ struct PythonSyntaxHighlighter {
             badgeStyle: badgeStyle,
             pillHtml: "<div class=\"pill pill-rec\">🎙️ RECORDING...</div>",
             body: body,
-            footerLeft: "5s pre-roll buffer engaged • audio kept on mode switch",
+            footerLeft: "10s pre-roll buffer engaged • audio kept on mode switch",
             footerRight: "<span class=\"hk\">Opt + Return</span> Stop & Solve"
         )
     }
