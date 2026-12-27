@@ -381,6 +381,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             case .behavioralProjects: return "BEHAVIORAL & PROJECTS"
             }
         }
+
+        var cssRGB: String {
+            let d = AppDelegate.isDaylightTheme()
+            switch self {
+            case .coding:             return d ? "2, 132, 199" : "56, 189, 248"
+            case .systemDesign:       return d ? "124, 58, 237" : "192, 132, 252"
+            case .behavioralProjects: return d ? "225, 29, 72" : "251, 113, 133"
+            }
+        }
     }
 
     var currentMode: Mode = .coding
@@ -391,6 +400,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
         updateBorder()
         if !isSolving && !isSessionRecording {
             renderIdleHUD()
+        } else if isSessionRecording && !isSolving {
+            renderRecordingHUD()
         }
     }
 
@@ -1578,6 +1589,7 @@ struct PythonSyntaxHighlighter {
 
     func renderHUD(
         badge: String,
+        badgeStyle: String = "",
         pillHtml: String = "",
         body: String,
         footerLeft: String = "",
@@ -1594,13 +1606,14 @@ struct PythonSyntaxHighlighter {
         let pillSlotHtml = pillHtml.isEmpty
             ? "<div id=\"status-pill-slot\" style=\"display:none;\"></div>"
             : "<div id=\"status-pill-slot\">\(pillHtml)</div>"
+        let inlineBadgeStyle = badgeStyle.isEmpty ? "" : " style=\"\(badgeStyle)\""
 
         let html = """
         <!DOCTYPE html><html><head><meta charset="utf-8"><style>\(baseCSS())</style></head><body>
         <div class="drag-bar"><div class="drag-handle"></div></div>
         <div class="header">
             <div class="brand">SPATIAL HUD</div>
-            <div class="mode-badge" id="mode-badge">\(badge)</div>
+            <div class="mode-badge" id="mode-badge"\(inlineBadgeStyle)>\(badge)</div>
             \(pillSlotHtml)
         </div>
         \(body)
@@ -1696,25 +1709,46 @@ struct PythonSyntaxHighlighter {
     }
 
     func renderRecordingHUD() {
+        let rgb = currentMode.cssRGB
+        let badgeStyle = "background: rgba(\(rgb), 0.16); border-color: rgba(\(rgb), 0.55); color: rgb(\(rgb));"
+
+        let modeOptions: [(Mode, String, String)] = [
+            (.coding, "Opt + 1", "Coding"),
+            (.systemDesign, "Opt + 2", "System Design"),
+            (.behavioralProjects, "Opt + 3", "Behavioral / Projects")
+        ]
+        let pillsHtml = modeOptions.map { (m, hk, shortLabel) in
+            let isActive = (m == currentMode)
+            let mRgb = m.cssRGB
+            let style = isActive
+                ? "background: rgba(\(mRgb), 0.18); border: 1.5px solid rgba(\(mRgb), 0.70); color: rgb(\(mRgb)); font-weight: 700;"
+                : "background: var(--card); border: 1px solid var(--border); color: var(--text-muted); font-weight: 500; opacity: 0.75;"
+            return "<div style=\"padding: 5px 9px; border-radius: 6px; font-size: 11px; \(style)\"><span style=\"opacity: 0.8;\">\(hk)</span> \(shortLabel)</div>"
+        }.joined(separator: "\n")
+
         let body = """
-        <div class="card" style="padding: 24px 16px; border-color: var(--rose-border); background: var(--rose-bg);">
+        <div class="card" style="padding: 20px 16px; border: 1.5px solid rgba(\(rgb), 0.55); background: rgba(\(rgb), 0.08);">
             <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 12px;">
                 <span style="font-size: 24px;">🎙️</span>
                 <div>
                     <div style="font-size: 14px; font-weight: 700; color: var(--text);">Listening to Interviewer Question...</div>
-                    <div style="font-size: 11.5px; color: var(--text-muted);">Accumulating audio samples and caching screen context</div>
+                    <div style="font-size: 11.5px; color: var(--text-muted);">Mode locked on solve: <strong style="color: rgb(\(rgb));">\(currentMode.label)</strong></div>
                 </div>
             </div>
+            <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px;">
+                \(pillsHtml)
+            </div>
             <div style="font-size: 11.5px; color: var(--text); background: var(--card); border: 1px solid var(--border); padding: 8px 12px; border-radius: 6px;">
-                Press <span class="hk">Opt + Return</span> when the interviewer finishes speaking to solve.
+                Switch with <span class="hk">Opt + 1 / 2 / 3</span> anytime while recording (audio stays intact). Press <span class="hk">Opt + Return</span> to solve.
             </div>
         </div>
         """
         renderHUD(
             badge: currentMode.tag,
+            badgeStyle: badgeStyle,
             pillHtml: "<div class=\"pill pill-rec\">🎙️ RECORDING...</div>",
             body: body,
-            footerLeft: "5s pre-roll circular buffer engaged",
+            footerLeft: "5s pre-roll buffer engaged • audio kept on mode switch",
             footerRight: "<span class=\"hk\">Opt + Return</span> Stop & Solve"
         )
     }
