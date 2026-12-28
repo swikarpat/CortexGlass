@@ -1015,16 +1015,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
 
                 ### 2. UPDATED ASCII ARCHITECTURE
                 ```
-                # Keep ALL lines <= 62 chars wide. Show the updated flow with numbered steps (1), (2), (3)...
-                # Right below the diagram (inside the same code block), add a blank line and a short "FLOW:" legend:
+                # Keep ALL diagram lines <= 62 chars wide. Show numbered steps (1), (2), (3)...
+                # Right below the diagram (inside the same code block), put a blank line, then "FLOW:",
+                # then 1 bullet per changed/key step explaining WHAT happens and WHY (1-2 clear sentences, plain English):
+                #
                 # FLOW:
-                # (1) A -> B: plain-English 1-line note on what happens
-                # (2) ...
+                # - **(1) Step Title:** Clear explanation of what happens, key/SQL/Kafka detail, and why.
                 ```
 
                 ### 3. KEY TRADE-OFFS (Short Bullets)
-                3 short bullets (1-2 lines each, plain English):
+                4 crisp bullets (1-2 lines each, plain English):
                 - **What Changes:** ...
+                - **Kafka / Async Impact:** ...
                 - **Pros / Why:** ...
                 - **Main Risk / Trade-off:** ...
                 """
@@ -1034,54 +1036,58 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             SCREEN CONTEXT:
             \(screenBlock)\(visionNote)
 
-            STYLE RULE (VERY IMPORTANT):
-            - Keep the answer simple, realistic, and easy to defend aloud in a 6+ YoE SWE interview.
-            - Use realistic scale (e.g., 10k-50k RPS, not 1M RPS unless requested) and honest rough memory math (e.g., ~100 bytes per Redis entry including key/metadata).
-            - AVOID baiting tough deep-dives with buzzwords you don't need (do NOT drop Envoy sidecar, Lua scripts, thundering herd, gossip protocol, CRDTs, etc. unless asked).
+            STYLE RULE (PRO LEVEL — CLEAR, PRACTICAL, NOT TOO SHORT & NOT OVER-ENGINEERED):
+            - Aim for a solid Senior/Staff 6+ YoE interview answer: real production tools (**Kafka**, Postgres, Redis, Elasticsearch/OpenSearch, S3/CDN, SQS/DLQ where they genuinely fit), NOT vague labels like generic "Event Bus".
+            - Realistic retail/production scale (e.g., 10k-50k RPS, honest rough memory math like ~100 bytes per Redis entry).
+            - AVOID baiting obscure deep-dives with buzzwords you don't need (NO Envoy sidecar, Lua scripts, CRDTs, gossip protocol unless asked).
+            - Whenever you mention a DB mechanism (like `SELECT FOR UPDATE`, conditional `UPDATE`, outbox, or idempotency key), explain it in 1 plain-English phrase so it's immediately understandable aloud.
 
             OUTPUT EXACTLY:
             ### 1. SCOPE & CLARIFICATIONS
-            2 short sentences naming the 1-3 matching pattern(s) and simple assumptions (realistic scale, latency target, main goal), followed by 1 natural clarifying question to ask the interviewer first.
+            2-3 concise sentences naming the 1-3 matching pattern(s), functional goal, realistic scale/latency target, and consistency priority — followed by 1-2 sharp clarifying questions to ask the interviewer first.
 
             ### 2. STEP-BY-STEP ASCII ARCHITECTURE
-            Draw a clean top-to-bottom ASCII diagram (ALL lines <= 62 chars wide so nothing wraps) with numbered steps (1), (2), (3)... showing:
-            - Client -> Load Balancer -> API Gateway / Core Service
-            - Config/Rules DB and Cache/DB lookup arrows
-            - Explicit Allow vs Reject branch (e.g., HTTP 429 or error path when applicable)
-            - Downstream Backend Services + Async Logs / Metrics
-            Right below the diagram (inside the SAME code block), leave 1 blank line and add a short plain-English `FLOW:` legend (1 line per numbered step, <= 62 chars wide) so I can instantly explain every arrow and box aloud.
+            Draw a clean top-to-bottom ASCII diagram (ALL diagram lines <= 62 chars wide so nothing wraps) with numbered steps (1), (2), (3)... showing:
+            - Client -> Load Balancer / API Gateway -> Core Service(s)
+            - Cache (Redis) / Primary DB (Postgres) / Search (ES) as relevant
+            - Explicit Allow vs Reject branch (e.g., Sold Out / HTTP 429 / error)
+            - **Kafka** (with topic/partition key where async updates apply) -> downstream consumers (Search Index, Notifications, Analytics, DLQ)
+            Right below the diagram (inside the SAME code block), leave 1 blank line, write `FLOW:`, and add 1 crisp bullet per numbered step (`- **(N) Short Title:** 1-2 plain-English sentences explaining what happens AND why it prevents bugs/bottlenecks.`).
             ```
             [ Client ]
                 | (1) HTTPS Request
                 v
-            [ Load Balancer ]
+            [ API Gateway ] ---(2) Read Cache---> [ Redis ]
+                |                                     | (3) Miss
+                | (4) Reserve / Write                 v
+                v                              [ Read DB / ES ]
+            [ Core Service ]
+                |           \\
+                | (5a) OK    \\ (5b) Fail / Sold Out
+                v             v
+            [ Postgres DB ]  [ 409 / 429 Error ]
                 |
+                | (6) Outbox -> publish
                 v
-            [ API Gateway / Service ] ---(2) rules---> [ Config DB ]
-                |                  \\
-                | (3) check/read    \\ (4a) reject
-                v                    v
-            [ Redis / Primary DB ]  [ Error / 429 ]
-                |
-                | (4b) allow / continue
-                v
-            [ Backend Services ] --(5) async--> [ Logs / Metrics ]
+            [ Kafka (topic by key) ] --(7)--> [ Search / Alerts / Analytics ]
 
             FLOW:
-            (1) Client -> LB -> API: sends request + auth/key
-            (2) API -> Config DB: loads rules (cached in memory)
-            (3) API -> Redis/DB: checks quota or reads/reserves data
-            (4a) Reject: returns 429/error fast when invalid or full
-            (4b) Allow: forwards valid request to backend services
-            (5) Backend -> Logs: records events/metrics async
+            - **(1) Entry & Auth:** Client sends request through the API Gateway (handles TLS, auth, and basic rate limiting).
+            - **(2) Fast Read Path:** Hot catalog/read data comes from Redis in ~1ms so browsing traffic never hits the primary DB.
+            - **(3) Cache Miss:** If Redis misses, fetch from the read replica or Elasticsearch and populate Redis with a short TTL.
+            - **(4) Atomic Write / Reserve:** Core Service runs a single DB statement (e.g., `UPDATE ... SET qty = qty - 1 WHERE qty >= 1`) so two buyers cannot grab the last unit at the same time.
+            - **(5a/5b) Clear Outcome:** Success commits the order/reservation; failure returns Sold Out (`409`) or rate-limited (`429`) immediately.
+            - **(6) Reliable Kafka Publish:** Service writes the event to a DB outbox table in the same transaction, and a relay publishes it to Kafka (partitioned by `order_id` or `sku`) so DB and Kafka stay in sync.
+            - **(7) Async Consumers:** Separate Kafka consumer groups update Search, send push/email alerts, and feed Analytics without slowing checkout (failed events retry, then go to a DLQ).
             ```
 
             ### 3. CORE CHOICES & TRADE-OFFS
-            4 SHORT, easy-to-scan bullets (1-2 lines each, plain English):
-            - **Main Approach / Algorithm:** Simple standard choice and 1-line why.
-            - **Storage & Key:** Where data lives, simple key/partitioning, and TTL/expiry.
-            - **Failure Handling:** Simple fallback (e.g., fail-open vs fail-closed) and why.
-            - **Main Trade-off:** Plain-English pro vs con (e.g., speed/simplicity vs strict global accuracy).
+            5 crisp, easy-to-scan bullets (1-2 lines each, plain English):
+            - **Data & Concurrency:** Which DB owns truth + exact plain-English guard (conditional update, row lock, or idempotency key) and why.
+            - **Storage, Keys & Scale:** Partition/index keys, Redis key + TTL + rough capacity note (read/write ratio).
+            - **Kafka & Async Pipeline:** Topic/partition key, consumer groups, and how duplicate or out-of-order events are handled.
+            - **Failure Handling:** Fail-open vs fail-closed, timeout/retry/DLQ fallback, and what stays up during a partial outage.
+            - **Main Trade-off:** Clear pro vs con (e.g., strict accuracy vs latency, simplicity vs global scale).
             """
 
         case .behavioralProjects:
@@ -1951,7 +1957,17 @@ struct PythonSyntaxHighlighter {
                     if (window.__isCoding) {
                         c2Slot.innerHTML = '<div class="code-container" id="code-snippet" style="padding: 10px 14px; white-space: pre;">' + escapeHtmlJS(code) + "</div>";
                     } else if (window.__isDesign || code.includes("```")) {
-                        c2Slot.innerHTML = '<pre><code id="code-snippet">' + escapeHtmlJS(code) + "</code></pre>";
+                        const flowIdx = code.indexOf("\\nFLOW:\\n");
+                        if (window.__isDesign && flowIdx !== -1) {
+                            const diag = code.slice(0, flowIdx).trim();
+                            const flowTxt = code.slice(flowIdx + 7).trim();
+                            c2Slot.innerHTML = '<pre><code id="code-snippet">' + escapeHtmlJS(diag) + '</code></pre>' +
+                                '<div class="speech-text" style="margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border);">' +
+                                '<div style="font-size: 10px; font-weight: 700; letter-spacing: 0.6px; color: var(--text-muted); margin-bottom: 6px;">STEP-BY-STEP FLOW</div>' +
+                                formatSpeechJS(flowTxt) + '</div>';
+                        } else {
+                            c2Slot.innerHTML = '<pre><code id="code-snippet">' + escapeHtmlJS(code) + "</code></pre>";
+                        }
                     } else {
                         c2Slot.innerHTML = '<div class="speech-text">' + formatSpeechJS(code) + "</div>";
                     }
@@ -2087,7 +2103,20 @@ struct PythonSyntaxHighlighter {
             let highlighted = PythonSyntaxHighlighter.highlight(code: code)
             codeSlotHtml = "<div class=\"code-container\" id=\"code-snippet\">\(highlighted)</div>"
         } else if mode == .systemDesign || code.contains("```") {
-            codeSlotHtml = "<pre><code id=\"code-snippet\">\(escapeHtml(code))</code></pre>"
+            if mode == .systemDesign, let flowRange = code.range(of: "\nFLOW:\n") {
+                let diag = String(code[..<flowRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let flowTxt = String(code[flowRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let flowHtml = formatSpeechParagraphHTML(flowTxt)
+                codeSlotHtml = """
+                <pre><code id="code-snippet">\(escapeHtml(diag))</code></pre>
+                <div class="speech-text" style="margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border);">
+                    <div style="font-size: 10px; font-weight: 700; letter-spacing: 0.6px; color: var(--text-muted); margin-bottom: 6px;">STEP-BY-STEP FLOW</div>
+                    \(flowHtml)
+                </div>
+                """
+            } else {
+                codeSlotHtml = "<pre><code id=\"code-snippet\">\(escapeHtml(code))</code></pre>"
+            }
         } else {
             codeSlotHtml = "<div class=\"speech-text\">\(formatSpeechParagraphHTML(code))</div>"
         }

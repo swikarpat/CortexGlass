@@ -295,9 +295,14 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Engineering Rationale**: Matches the natural interview flow (openings/behavioral/projects/theory first on `Opt + 1`, followed by coding on `Opt + 2` and system design on `Opt + 3`).
 
 ### ADR-029: Compact `FLOW:` Step Legend Inside System Design (`Opt + 3`) ASCII Block
-* **Status**: Accepted & Implemented
+* **Status**: Accepted & Expanded by **ADR-030**
 * **Decision**: Extended the `.systemDesign` (`Opt + 3`) initial and follow-up Card 2 prompts in `SpatialHUD.swift` to include a blank line and compact `FLOW:` legend (`(1) A -> B: ...`, all lines `<= 62` chars wide) right beneath the ASCII diagram inside the same fenced code block.
 * **Engineering Rationale**: Cramming full explanations inside ASCII boxes breaks line alignment inside the 540px HUD. Keeping boxes short while placing a numbered plain-English `FLOW:` legend directly below works cleanly with `buildCardSlots`' existing `<pre><code>` rendering (zero parser changes) and makes every arrow immediately readable aloud during live interviews.
+
+### ADR-030: Pro-Level System Design (`Opt + 3`) — Kafka Pipelines, Rich `STEP-BY-STEP FLOW` HTML Split & 5 Trade-off Bullets
+* **Status**: Accepted & Implemented
+* **Decision**: Upgraded `.systemDesign` (`Opt + 3`) prompts and Card 2 rendering in `SpatialHUD.swift`: (1) kept ASCII diagrams `<= 62` chars wide in `<pre><code>` while rendering everything after `\nFLOW:\n` as readable sans-serif HTML (`STEP-BY-STEP FLOW` divider, bold labels, inline `` `code` `` badges) in both live JS streaming (`renderStreamProgress`) and final Swift rendering (`buildCardSlots`); (2) instructed the model to include real production components (**Kafka** with topic/partition keys + transactional outbox + consumer groups + DLQ, Postgres, Redis, Elasticsearch/OpenSearch, S3/CDN) without obscure buzzword bait; (3) required plain-English explanations of *why* each DB guard (e.g., `SELECT FOR UPDATE`, conditional `UPDATE`, idempotency key) matters; and (4) expanded Card 3 to 5 crisp bullets (`Data & Concurrency`, `Storage, Keys & Scale`, `Kafka & Async Pipeline`, `Failure Handling`, `Main Trade-off`).
+* **Engineering Rationale**: User feedback on the Walmart catalog + inventory preview showed generic `"Event Bus"` labels omitted Kafka, 1-line monospace legends were too terse to explain mechanisms like `SELECT FOR UPDATE` aloud, and 4 short stubs felt slightly under-detailed for Senior/Staff system design rounds. Splitting the `FLOW:` section out of `<pre>` preserves aligned ASCII art while giving rich, scannable, pro-level narration.
 
 ---
 
