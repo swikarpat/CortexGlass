@@ -294,6 +294,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Decision**: Reordered the hotkey bindings and launch default in `SpatialHUD.swift` (`currentMode`, `handleKey`, `renderIdleHUD`, `renderRecordingHUD` mode pills, and comments): **`Option + 1`** is **Behavioral, Projects & Concepts** (`currentMode = .behavioralProjects`, **default on launch**), **`Option + 2`** is **Coding / DSA (Python 3)**, and **`Option + 3`** is **System Design**. `Option + 4` remains suppressed (`id: 9999`). *(Supersedes the key order and launch default in ADR-006, ADR-024, and ADR-027.)*
 * **Engineering Rationale**: Matches the natural interview flow (openings/behavioral/projects/theory first on `Opt + 1`, followed by coding on `Opt + 2` and system design on `Opt + 3`).
 
+### ADR-029: Compact `FLOW:` Step Legend Inside System Design (`Opt + 3`) ASCII Block
+* **Status**: Accepted & Implemented
+* **Decision**: Extended the `.systemDesign` (`Opt + 3`) initial and follow-up Card 2 prompts in `SpatialHUD.swift` to include a blank line and compact `FLOW:` legend (`(1) A -> B: ...`, all lines `<= 62` chars wide) right beneath the ASCII diagram inside the same fenced code block.
+* **Engineering Rationale**: Cramming full explanations inside ASCII boxes breaks line alignment inside the 540px HUD. Keeping boxes short while placing a numbered plain-English `FLOW:` legend directly below works cleanly with `buildCardSlots`' existing `<pre><code>` rendering (zero parser changes) and makes every arrow immediately readable aloud during live interviews.
+
 ---
 
 ## 5. Build & Compilation Commands & Non-IDE Launching

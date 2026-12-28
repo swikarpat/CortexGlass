@@ -1015,7 +1015,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
 
                 ### 2. UPDATED ASCII ARCHITECTURE
                 ```
-                # Keep lines <= 62 chars wide. Show the updated flow with numbered steps (1), (2), (3)...
+                # Keep ALL lines <= 62 chars wide. Show the updated flow with numbered steps (1), (2), (3)...
+                # Right below the diagram (inside the same code block), add a blank line and a short "FLOW:" legend:
+                # FLOW:
+                # (1) A -> B: plain-English 1-line note on what happens
+                # (2) ...
                 ```
 
                 ### 3. KEY TRADE-OFFS (Short Bullets)
@@ -1040,11 +1044,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             2 short sentences naming the 1-3 matching pattern(s) and simple assumptions (realistic scale, latency target, main goal), followed by 1 natural clarifying question to ask the interviewer first.
 
             ### 2. STEP-BY-STEP ASCII ARCHITECTURE
-            Draw a clean, detailed top-to-bottom ASCII diagram (max 62 chars per line so it never wraps) with numbered steps (1), (2), (3)... showing:
+            Draw a clean top-to-bottom ASCII diagram (ALL lines <= 62 chars wide so nothing wraps) with numbered steps (1), (2), (3)... showing:
             - Client -> Load Balancer -> API Gateway / Core Service
             - Config/Rules DB and Cache/DB lookup arrows
             - Explicit Allow vs Reject branch (e.g., HTTP 429 or error path when applicable)
             - Downstream Backend Services + Async Logs / Metrics
+            Right below the diagram (inside the SAME code block), leave 1 blank line and add a short plain-English `FLOW:` legend (1 line per numbered step, <= 62 chars wide) so I can instantly explain every arrow and box aloud.
             ```
             [ Client ]
                 | (1) HTTPS Request
@@ -1061,6 +1066,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
                 | (4b) allow / continue
                 v
             [ Backend Services ] --(5) async--> [ Logs / Metrics ]
+
+            FLOW:
+            (1) Client -> LB -> API: sends request + auth/key
+            (2) API -> Config DB: loads rules (cached in memory)
+            (3) API -> Redis/DB: checks quota or reads/reserves data
+            (4a) Reject: returns 429/error fast when invalid or full
+            (4b) Allow: forwards valid request to backend services
+            (5) Backend -> Logs: records events/metrics async
             ```
 
             ### 3. CORE CHOICES & TRADE-OFFS
