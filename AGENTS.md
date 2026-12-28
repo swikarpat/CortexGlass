@@ -79,9 +79,9 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 | **Option + Return** | Stop Session & Solve | Halts accumulation, runs Whisper ANE + Vision OCR in parallel, streams Gemini REST response into HUD. Border turns Neon Gold. |
 | **Option + -** | Decrease Opacity (-0.10) | Lowers HUD window opacity in-place down to minimum 20% ghost mode to read code/windows directly behind HUD. |
 | **Option + =** | Increase Opacity (+0.10) | Increases HUD window opacity in-place up to 100% solid Daylight glassmorphism. |
-| **Option + 1** | Switch to Coding / DSA | Locks mode to **Data Structures & Algorithms** [Strict Default]. Daylight Sky Blue border. |
-| **Option + 2** | Switch to System Design | Locks mode to **System Design (ASCII & Scaled Architecture)**. Daylight Violet border. |
-| **Option + 3** | Switch to Behavioral, Projects & Concepts | Locks mode to unified **Behavioral, Projects & Concepts** (auto-adapts: STAR story, past project walkthrough, or AI/SWE theory & scenario). Daylight Rose border. *(Option + 4 remains actively suppressed to prevent `¢` leaks.)* |
+| **Option + 1** | Switch to Behavioral, Projects & Concepts | Locks mode to unified **Behavioral, Projects & Concepts** [Strict Default] (auto-adapts: STAR story, past project walkthrough, or AI/SWE theory & scenario). Daylight Rose border. |
+| **Option + 2** | Switch to Coding / DSA | Locks mode to **Data Structures & Algorithms / Python 3** (auto-adapts: new DSA, repo bug-fix, optimization, code review). Daylight Sky Blue border. |
+| **Option + 3** | Switch to System Design | Locks mode to **System Design (ASCII & Scaled Architecture)**. Daylight Violet border. *(Option + 4 remains actively suppressed to prevent `¢` leaks.)* |
 | **Option + Z** | Stealth HUD Visibility Toggle | Instantly toggles the headless HUD between fully visible (at current opacity) and 100% alpha-transparent. |
 | **Option + R** | Reset Session & Buffers | Clears problem state, resets solve count to 0, flushes audio/OCR caches, restores HUD to READY state. |
 | **Option + O** | Clean Quit Application | Cleanly stops capture, unlocks `/tmp/com.swikar.spatialhud.lock`, and terminates (`exit(0)`). |
@@ -284,10 +284,15 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Decision**: Doubled `preRollBuffer` retention in `SpatialHUD.swift` from `80,000` floats (`5s` at 16 kHz, `~0.3 MB`) to `160,000` floats (`10s` at 16 kHz, `~0.6 MB`) and updated the recording HUD footer text accordingly. *(Supersedes the 5s sizing in ADR-007.)*
 * **Engineering Rationale**: Gives more forgiving reaction time if `Opt + S` is pressed several seconds into an interviewer's opening sentence or follow-up while staying comfortably inside Whisper `base.en`'s single 30-second encoder window and limiting unrelated prior-chatter bleed.
 
-### ADR-027: Auto-Adaptive `Opt + 1` Coding Mode (DSA, Repo Bug-Fix, Slicing Optimization & AI-Assisted Rounds)
-* **Status**: Accepted & Implemented
+### ADR-027: Auto-Adaptive Coding Mode (DSA, Repo Bug-Fix, Slicing Optimization & AI-Assisted Rounds)
+* **Status**: Accepted & Implemented *(rebound to `Opt + 2` in **ADR-028**)*
 * **Decision**: Extended `buildSystemInstruction(mode: .coding)` and `buildUserPrompt(mode: .coding, ...)` in `SpatialHUD.swift` to auto-detect between (1) new DSA/LeetCode problems, (2) debugging/fixing existing Python repos or failing tests (including `?` assertions), (3) optimizing failing scale tests with hidden Python costs (e.g., `s[i:j]` slicing `O(M)` copying, `in list` `O(N)`), and (4) code review / Meta-style AI-assisted coding rounds (skeptical anti-sycophancy check + 1 short unbiased prompt for the built-in AI only when a chat pane is visible). Also updated the multi-turn rule to solve a brand-new coding problem fresh if the interviewer switches topics without `Opt + R`.
-* **Engineering Rationale**: Modern interviews increasingly evaluate reading, debugging, and optimizing existing codebases alongside or instead of greenfield DSA. Keeping the clean 3-mode / 3-card layout while making `Opt + 1` auto-adaptive covers both standard CodePair and repo-debugging / AI-assisted interviews with zero extra hotkeys or UI bloat.
+* **Engineering Rationale**: Modern interviews increasingly evaluate reading, debugging, and optimizing existing codebases alongside or instead of greenfield DSA. Keeping the clean 3-mode / 3-card layout while making coding mode auto-adaptive covers both standard CodePair and repo-debugging / AI-assisted interviews with zero extra hotkeys or UI bloat.
+
+### ADR-028: Final 3-Mode Order — `Opt + 1` Behavioral/Projects (Default), `Opt + 2` Coding, `Opt + 3` System Design
+* **Status**: Accepted & Implemented
+* **Decision**: Reordered the hotkey bindings and launch default in `SpatialHUD.swift` (`currentMode`, `handleKey`, `renderIdleHUD`, `renderRecordingHUD` mode pills, and comments): **`Option + 1`** is **Behavioral, Projects & Concepts** (`currentMode = .behavioralProjects`, **default on launch**), **`Option + 2`** is **Coding / DSA (Python 3)**, and **`Option + 3`** is **System Design**. `Option + 4` remains suppressed (`id: 9999`). *(Supersedes the key order and launch default in ADR-006, ADR-024, and ADR-027.)*
+* **Engineering Rationale**: Matches the natural interview flow (openings/behavioral/projects/theory first on `Opt + 1`, followed by coding on `Opt + 2` and system design on `Opt + 3`).
 
 ---
 

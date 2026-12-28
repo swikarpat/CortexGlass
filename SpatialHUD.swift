@@ -353,7 +353,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
     var conversationHistory: [(mode: Mode, turn: ConversationTurn)] = []
     let maxHistoryTurnsPerMode = 10 // 5 user/model pairs per mode
 
-    // 3-Mode Cognitive Routing Engine (Default: Coding / DSA)
+    // 3-Mode Cognitive Routing Engine (Default: Behavioral, Projects & Concepts)
     enum Mode {
         case coding, systemDesign, behavioralProjects
 
@@ -392,7 +392,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
         }
     }
 
-    var currentMode: Mode = .coding
+    var currentMode: Mode = .behavioralProjects
 
     func switchMode(_ mode: Mode) {
         currentMode = mode
@@ -458,7 +458,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             }
         }
 
-        // Hands-Free Sentinel Boot: Auto-start audio tap (Mode strictly locked to Coding / DSA default)
+        // Hands-Free Sentinel Boot: Auto-start audio tap (Mode locked to Behavioral, Projects & Concepts default)
         startAudioCapture()
         startScreenWatcher()
         let themeName = AppDelegate.isDaylightTheme() ? "Daylight (Light Glass)" : "Night (Dark Glass)"
@@ -1665,15 +1665,15 @@ struct PythonSyntaxHighlighter {
             <div style="display: flex; flex-direction: column; gap: 8px; font-size: 12px;">
                 <div style="display: flex; align-items: baseline; gap: 8px;">
                     <span class="hk" style="min-width: 66px; text-align: center;">Opt + 1</span>
-                    <div><strong style="color: var(--accent);">Coding / DSA</strong> <span style="color: var(--text-muted);">(Default)</span> — Thought Out Loud + Python 3 + Complexity</div>
+                    <div><strong style="color: var(--accent);">Behavioral, Projects & Concepts</strong> <span style="color: var(--text-muted);">(Default)</span> — Auto-adapts: STAR story, past project, or theory/scenario</div>
                 </div>
                 <div style="display: flex; align-items: baseline; gap: 8px;">
                     <span class="hk" style="min-width: 66px; text-align: center;">Opt + 2</span>
-                    <div><strong style="color: var(--accent);">System Design</strong> — Scope & Capacity + Monospace ASCII + Trade-offs</div>
+                    <div><strong style="color: var(--accent);">Coding / DSA</strong> — Thought Out Loud + Python 3 (New, Bug-Fix, Optimize) + Complexity</div>
                 </div>
                 <div style="display: flex; align-items: baseline; gap: 8px;">
                     <span class="hk" style="min-width: 66px; text-align: center;">Opt + 3</span>
-                    <div><strong style="color: var(--accent);">Behavioral, Projects & Concepts</strong> — Auto-adapts: STAR story, past project, or theory/scenario</div>
+                    <div><strong style="color: var(--accent);">System Design</strong> — Scope & Capacity + Monospace ASCII + Trade-offs</div>
                 </div>
             </div>
         </div>
@@ -1722,9 +1722,9 @@ struct PythonSyntaxHighlighter {
         let badgeStyle = "background: rgba(\(rgb), 0.16); border-color: rgba(\(rgb), 0.55); color: rgb(\(rgb));"
 
         let modeOptions: [(Mode, String, String)] = [
-            (.coding, "Opt + 1", "Coding"),
-            (.systemDesign, "Opt + 2", "System Design"),
-            (.behavioralProjects, "Opt + 3", "Behavioral / Projects")
+            (.behavioralProjects, "Opt + 1", "Behavioral / Projects"),
+            (.coding, "Opt + 2", "Coding"),
+            (.systemDesign, "Opt + 3", "System Design")
         ]
         let pillsHtml = modeOptions.map { (m, hk, shortLabel) in
             let isActive = (m == currentMode)
@@ -2357,9 +2357,9 @@ struct PythonSyntaxHighlighter {
         // Core Hotkeys (Strictly Single Option Chords - No Ctrl required):
         // Option + S           : Start Session Recording
         // Option + Return      : Stop Session & Solve
-        // Option + 1           : Switch to Coding / DSA [DEFAULT]
-        // Option + 2           : Switch to System Design
-        // Option + 3           : Switch to Behavioral, Projects & Concepts (auto-adaptive)
+        // Option + 1           : Switch to Behavioral, Projects & Concepts (auto-adaptive) [DEFAULT]
+        // Option + 2           : Switch to Coding / DSA (auto-adaptive Python 3)
+        // Option + 3           : Switch to System Design
         // Option + O           : Clean Quit Application
         // Option + Z           : Stealth HUD Visibility Toggle
         // Option + I           : Interactive Mouse Toggle
@@ -2411,9 +2411,9 @@ struct PythonSyntaxHighlighter {
         switch id {
         case 1: startSessionRecording()
         case 2: stopSessionAndSolve()
-        case 3: switchMode(.coding)
-        case 4: switchMode(.systemDesign)
-        case 5: switchMode(.behavioralProjects)
+        case 3: switchMode(.behavioralProjects)
+        case 4: switchMode(.coding)
+        case 5: switchMode(.systemDesign)
         case 7: cleanQuit()
         case 8: panel.alphaValue = panel.alphaValue > 0 ? 0 : opacity
         case 9: toggleInteractive()
