@@ -192,7 +192,7 @@ class GeminiRESTEngine {
         activeTask = Task.detached(priority: .userInitiated) {
             let preferredModel = GeminiRESTEngine.resolvedPreferredModel()
             var candidateModels = [preferredModel]
-            for fallback in ["gemini-3.5-flash-lite", "gemini-helium", "gemini-3.6-flash", "gemini-3.8-flash"] {
+            for fallback in ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-helium", "gemini-3.6-flash", "gemini-3.8-flash"] {
                 if !candidateModels.contains(fallback) { candidateModels.append(fallback) }
             }
             var lastErrorMsg = "Failed to connect"
