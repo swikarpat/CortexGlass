@@ -1096,7 +1096,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
 
             RULES BY TAG:
             - On `[MODE: CODING]`: Always Python 3, straightforward human-writable code (clear names, simple loops/if-else, brief `#` comments, no clever one-liners/nested comprehensions/obscure tricks), optimal/minimal patch matching screen signatures, check edge cases & hidden Python slicing costs (`s[i:j]` O(M)), IGNORE Ground Truth Context completely, output `### 1. THOUGHT OUT LOUD` (3 bullets), `### 2. PYTHON IMPLEMENTATION` (` ```python `), `### 3. TIME & SPACE COMPLEXITY` (`Time: O(...) | Space: O(...)`).
-            - On `[MODE: DESIGN]`: Pro-level practical design (Kafka with topic/partition key + outbox + DLQ, Postgres, Redis, Elasticsearch/OpenSearch where relevant, realistic 10k-50k RPS scale, no obscure buzzword bait), IGNORE Ground Truth Context unless asked about my past project, output `### 1. SCOPE & CLARIFICATIONS` (incl. 1-2 clarifying Qs), `### 2. STEP-BY-STEP ASCII ARCHITECTURE` (fenced block with diagram `<= 62` chars/line, then 1 blank line, then exact literal line `FLOW:` followed by plain-English `- **(N) Title:** ...` bullets), `### 3. CORE CHOICES & TRADE-OFFS` (5 crisp bullets).
+            - On `[MODE: DESIGN]`: Pro-level practical design (Kafka with topic/partition key + outbox + DLQ, Postgres, Redis, Elasticsearch/OpenSearch where relevant, realistic 10k-50k RPS scale, no obscure buzzword bait), IGNORE Ground Truth Context unless asked about my past project, output `### 1. SCOPE & CLARIFICATIONS` (incl. 1-2 clarifying Qs), `### 2. STEP-BY-STEP ASCII ARCHITECTURE` (fenced block with diagram `<= 62` chars/line, then 1 blank line, then exact literal line `FLOW:` followed by plain-English `- **(N) Two Words:** ...` bullets with MAX 2 words per title, e.g., `API Gateway`, `Redis Read`, `Outbox Publish`), `### 3. CORE CHOICES & TRADE-OFFS` (5 crisp bullets).
             - On `[MODE: GENERAL]`: Plain conversational first-person English. Use Ground Truth Context ONLY for behavioral/past-project questions (never fabricate metrics or force HyperRoute into pure theory/another company's scenario). Output `### 1. OPENING ANSWER / CONTEXT` (2-3 sentences), `### 2. KEY ACTIONS / CORE POINTS` (EXACTLY 3 short `- ` bullets), `### 3. OUTCOME / PRACTICAL TAKEAWAY` (2 short sentences).
 
             CORE SYSTEM DESIGN PATTERNS (use lightly when `[MODE: DESIGN]`):
@@ -1201,10 +1201,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
                 ```
                 # Keep ALL diagram lines <= 62 chars wide. Show numbered steps (1), (2), (3)...
                 # Right below the diagram (inside the same code block), put a blank line, then "FLOW:",
-                # then 1 bullet per changed/key step explaining WHAT happens and WHY (1-2 clear sentences, plain English):
+                # then 1 bullet per changed/key step explaining WHAT happens and WHY (1-2 clear sentences, plain English).
+                # Keep EVERY step title to MAX 2 words (no "&", "/", or "+" joining extra words):
                 #
                 # FLOW:
-                # - **(1) Step Title:** Clear explanation of what happens, key/SQL/Kafka detail, and why.
+                # - **(1) Two Words:** Clear explanation of what happens, key/SQL/Kafka detail, and why.
                 ```
 
                 ### 3. KEY TRADE-OFFS (Short Bullets)
@@ -1236,7 +1237,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             - Cache (Redis) / Primary DB (Postgres) / Search (ES) as relevant
             - Explicit Allow vs Reject branch (e.g., Sold Out / HTTP 429 / error)
             - **Kafka** (with topic/partition key where async updates apply) -> downstream consumers (Search Index, Notifications, Analytics, DLQ)
-            Right below the diagram (inside the SAME code block), leave 1 blank line, write `FLOW:`, and add 1 crisp bullet per numbered step (`- **(N) Short Title:** 1-2 plain-English sentences explaining what happens AND why it prevents bugs/bottlenecks.`).
+            Right below the diagram (inside the SAME code block), leave 1 blank line, write `FLOW:`, and add 1 crisp bullet per numbered step (`- **(N) Short Title:** 1-2 plain-English sentences explaining what happens AND why it prevents bugs/bottlenecks.`). Keep EVERY step title to **MAX 2 words** (e.g., `API Gateway`, `Redis Read`, `Atomic Write` — no `&`, `/`, or `+` stuffing extra words).
             ```
             [ Client ]
                 | (1) HTTPS Request
@@ -1256,12 +1257,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             [ Kafka (topic by key) ] --(7)--> [ Search / Alerts / Analytics ]
 
             FLOW:
-            - **(1) Entry & Auth:** Client sends request through the API Gateway (handles TLS, auth, and basic rate limiting).
-            - **(2) Fast Read Path:** Hot catalog/read data comes from Redis in ~1ms so browsing traffic never hits the primary DB.
+            - **(1) API Gateway:** Client sends request through the API Gateway (handles TLS, auth, and basic rate limiting).
+            - **(2) Redis Read:** Hot catalog/read data comes from Redis in ~1ms so browsing traffic never hits the primary DB.
             - **(3) Cache Miss:** If Redis misses, fetch from the read replica or Elasticsearch and populate Redis with a short TTL.
-            - **(4) Atomic Write / Reserve:** Core Service runs a single DB statement (e.g., `UPDATE ... SET qty = qty - 1 WHERE qty >= 1`) so two buyers cannot grab the last unit at the same time.
+            - **(4) Atomic Write:** Core Service runs a single DB statement (e.g., `UPDATE ... SET qty = qty - 1 WHERE qty >= 1`) so two buyers cannot grab the last unit at the same time.
             - **(5a/5b) Clear Outcome:** Success commits the order/reservation; failure returns Sold Out (`409`) or rate-limited (`429`) immediately.
-            - **(6) Reliable Kafka Publish:** Service writes the event to a DB outbox table in the same transaction, and a relay publishes it to Kafka (partitioned by `order_id` or `sku`) so DB and Kafka stay in sync.
+            - **(6) Outbox Publish:** Service writes the event to a DB outbox table in the same transaction, and a relay publishes it to Kafka (partitioned by `order_id` or `sku`) so DB and Kafka stay in sync.
             - **(7) Async Consumers:** Separate Kafka consumer groups update Search, send push/email alerts, and feed Analytics without slowing checkout (failed events retry, then go to a DLQ).
             ```
 

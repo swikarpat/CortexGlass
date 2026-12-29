@@ -324,6 +324,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Decision**: Added a `HUMAN-WRITABLE CODE RULE` to both `buildSystemInstruction(mode: .coding)` and the `[MODE: CODING]` clause inside `.auto` in `SpatialHUD.swift`. Enforces clear variable names, simple `for`/`if`/`else` steps, standard library primitives (`dict`, `set`, `list`, `deque`, `heapq`, `Counter`), and brief `#` comments while forbidding clever one-liners, nested comprehensions, walrus operators (`:=`), unnecessary abstractions, and obscure tricks.
 * **Engineering Rationale**: Straightforward, human-looking Python 3 is faster to type, easier to explain aloud, and much less error-prone to debug during live follow-ups than compressed "AI-clever" code, while preserving strong Big-O complexity.
 
+### ADR-035: Two-Word Cap on System Design `STEP-BY-STEP FLOW` Step Titles
+* **Status**: Accepted & Implemented
+* **Decision**: Updated all three `FLOW:` prompt templates in `SpatialHUD.swift` (`.systemDesign` initial, `.systemDesign` follow-up, and `.auto` `[MODE: DESIGN]`) to require **MAX 2 words** per step heading (forbidding `&`, `/`, or `+` stuffing extra words) and aligned all 7 few-shot example bullets accordingly (`API Gateway`, `Redis Read`, `Cache Miss`, `Atomic Write`, `Clear Outcome`, `Outbox Publish`, `Async Consumers`).
+* **Engineering Rationale**: Shorter 2-word headings make the live `STEP-BY-STEP FLOW` card dramatically faster to scan with peripheral vision during an interview without slowing spoken delivery.
+
 ---
 
 ## 5. Build & Compilation Commands & Non-IDE Launching
