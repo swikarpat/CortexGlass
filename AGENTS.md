@@ -319,6 +319,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Decision**: Added `autoModeEnabled` (`false` by default on launch, `currentMode = .behavioralProjects`) and `toggleAutoMode()` bound to **`Option + A`** (`id: 29`, `kVK_ANSI_A`), keeping `Opt + 1 / 2 / 3` active by default (`1` Behavioral/Projects/Concepts, `2` Coding Python 3, `3` System Design) and gated inside `switchMode(_:)` when `autoModeEnabled == true` (so Carbon still swallows `¡`, `™`, `£`). Rebound Clean Quit (`id: 7`) from `Option + O` (`kVK_ANSI_O`) to **`Option + Q`** (`kVK_ANSI_Q`); `Option + O` stays suppressed (`ø`). Preserved `autoModeEnabled` across `Opt + R` resets.
 * **Engineering Rationale**: Defaults to the familiar explicit `Opt + 1 / 2 / 3` control scheme while keeping Single Auto Mode one keypress (`Opt + A`) away whenever desired. Note that `SpatialVision.swift` also binds `Option + Q` globally, so only one daemon should be active at a time.
 
+### ADR-034: Human-Writable Python 3 Coding Style Rule (`Opt + 2` & Auto Mode)
+* **Status**: Accepted & Implemented
+* **Decision**: Added a `HUMAN-WRITABLE CODE RULE` to both `buildSystemInstruction(mode: .coding)` and the `[MODE: CODING]` clause inside `.auto` in `SpatialHUD.swift`. Enforces clear variable names, simple `for`/`if`/`else` steps, standard library primitives (`dict`, `set`, `list`, `deque`, `heapq`, `Counter`), and brief `#` comments while forbidding clever one-liners, nested comprehensions, walrus operators (`:=`), unnecessary abstractions, and obscure tricks.
+* **Engineering Rationale**: Straightforward, human-looking Python 3 is faster to type, easier to explain aloud, and much less error-prone to debug during live follow-ups than compressed "AI-clever" code, while preserving strong Big-O complexity.
+
 ---
 
 ## 5. Build & Compilation Commands & Non-IDE Launching
