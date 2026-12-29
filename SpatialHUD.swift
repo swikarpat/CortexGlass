@@ -904,7 +904,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
         case .coding:
             return ("🗣️ Thought Out Loud", "💻 Python Implementation", "⏱️ TIME & SPACE COMPLEXITY", "Copy Code", "solution.py")
         case .systemDesign:
-            return ("📐 Scope & Clarifications", "🏗️ Step-by-Step ASCII Architecture", "⚖️ Core Choices & Trade-offs", "Copy Architecture", "architecture.txt")
+            return ("📐 Scope & Assumptions", "🏗️ Step-by-Step ASCII Architecture", "⚖️ Core Choices & Trade-offs", "Copy Architecture", "architecture.txt")
         case .behavioralProjects:
             return ("🗣️ Opening Answer / Context", "⚡ Key Actions / Core Points", "📈 Outcome / Practical Takeaway", "Copy Notes", "snippet.txt")
         }
@@ -1096,7 +1096,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
 
             RULES BY TAG:
             - On `[MODE: CODING]`: Always Python 3, straightforward human-writable code (clear names, simple loops/if-else, brief `#` comments, no clever one-liners/nested comprehensions/obscure tricks), optimal/minimal patch matching screen signatures, check edge cases & hidden Python slicing costs (`s[i:j]` O(M)), IGNORE Ground Truth Context completely, output `### 1. THOUGHT OUT LOUD` (3 bullets), `### 2. PYTHON IMPLEMENTATION` (` ```python `), `### 3. TIME & SPACE COMPLEXITY` (`Time: O(...) | Space: O(...)`).
-            - On `[MODE: DESIGN]`: Pro-level practical design (Kafka with topic/partition key + outbox + DLQ, Postgres, Redis, Elasticsearch/OpenSearch where relevant, realistic 10k-50k RPS scale, no obscure buzzword bait), IGNORE Ground Truth Context unless asked about my past project, output `### 1. SCOPE & CLARIFICATIONS` (incl. 1-2 clarifying Qs), `### 2. STEP-BY-STEP ASCII ARCHITECTURE` (fenced block with diagram `<= 62` chars/line, then 1 blank line, then exact literal line `FLOW:` followed by plain-English `- **(N) Two Words:** ...` bullets with MAX 2 words per title, e.g., `API Gateway`, `Redis Read`, `Outbox Publish`), `### 3. CORE CHOICES & TRADE-OFFS` (5 crisp bullets).
+            - On `[MODE: DESIGN]`: Pro-level practical design (Kafka with topic/partition key + outbox + DLQ, Postgres, Redis, Elasticsearch/OpenSearch where relevant, realistic 10k-50k RPS scale, no obscure buzzword bait), IGNORE Ground Truth Context unless asked about my past project, output `### 1. SCOPE & ASSUMPTIONS` (NO open-ended questions inviting out-of-scope features; instead state 1-2 explicit "I'll assume ..." assumptions that EXACTLY match the ASCII diagram, ending with "let me know if you'd like to adjust"), `### 2. STEP-BY-STEP ASCII ARCHITECTURE` (fenced block with diagram `<= 62` chars/line, then 1 blank line, then exact literal line `FLOW:` followed by plain-English `- **(N) Two Words:** ...` bullets with MAX 2 words per title, e.g., `API Gateway`, `Redis Read`, `Outbox Publish`), `### 3. CORE CHOICES & TRADE-OFFS` (5 crisp bullets with MAX 2 words per bold label, no `&`, `/`, or `+`).
             - On `[MODE: GENERAL]`: Plain conversational first-person English. Use Ground Truth Context ONLY for behavioral/past-project questions (never fabricate metrics or force HyperRoute into pure theory/another company's scenario). Output `### 1. OPENING ANSWER / CONTEXT` (2-3 sentences), `### 2. KEY ACTIONS / CORE POINTS` (EXACTLY 3 short `- ` bullets), `### 3. OUTCOME / PRACTICAL TAKEAWAY` (2 short sentences).
 
             CORE SYSTEM DESIGN PATTERNS (use lightly when `[MODE: DESIGN]`):
@@ -1209,11 +1209,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
                 ```
 
                 ### 3. KEY TRADE-OFFS (Short Bullets)
-                4 crisp bullets (1-2 lines each, plain English):
+                4 crisp bullets (1-2 lines each, plain English, MAX 2 words per bold label):
                 - **What Changes:** ...
-                - **Kafka / Async Impact:** ...
-                - **Pros / Why:** ...
-                - **Main Risk / Trade-off:** ...
+                - **Async Impact:** ...
+                - **Key Benefit:** ...
+                - **Main Risk:** ...
                 """
             }
             return """
@@ -1228,8 +1228,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             - Whenever you mention a DB mechanism (like `SELECT FOR UPDATE`, conditional `UPDATE`, outbox, or idempotency key), explain it in 1 plain-English phrase so it's immediately understandable aloud.
 
             OUTPUT EXACTLY:
-            ### 1. SCOPE & CLARIFICATIONS
-            2-3 concise sentences naming the 1-3 matching pattern(s), functional goal, realistic scale/latency target, and consistency priority — followed by 1-2 sharp clarifying questions to ask the interviewer first.
+            ### 1. SCOPE & ASSUMPTIONS
+            2-3 concise first-person sentences naming the 1-3 matching pattern(s), functional goal, realistic scale/latency target, and consistency priority — followed by 1-2 brief **"I'll assume ..."** statements that **EXACTLY match what is drawn in Section 2's ASCII diagram** (for example: single region first, on-demand uploads instead of live streaming, or temporary hold during checkout).
+            DO NOT ask open-ended questions or offer alternatives that are NOT drawn in the ASCII diagram (so you never invite an unexpected branch mid-interview). Close with a natural 1-line check-in like *"Let me know if you'd like to change any of those assumptions before I walk through the diagram."*
 
             ### 2. STEP-BY-STEP ASCII ARCHITECTURE
             Draw a clean top-to-bottom ASCII diagram (ALL diagram lines <= 62 chars wide so nothing wraps) with numbered steps (1), (2), (3)... showing:
@@ -1267,11 +1268,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             ```
 
             ### 3. CORE CHOICES & TRADE-OFFS
-            5 crisp, easy-to-scan bullets (1-2 lines each, plain English):
-            - **Data & Concurrency:** Which DB owns truth + exact plain-English guard (conditional update, row lock, or idempotency key) and why.
-            - **Storage, Keys & Scale:** Partition/index keys, Redis key + TTL + rough capacity note (read/write ratio).
-            - **Kafka & Async Pipeline:** Topic/partition key, consumer groups, and how duplicate or out-of-order events are handled.
-            - **Failure Handling:** Fail-open vs fail-closed, timeout/retry/DLQ fallback, and what stays up during a partial outage.
+            5 crisp, easy-to-scan bullets (1-2 lines each, plain English, MAX 2 words per bold label — no `&`, `/`, or `+`):
+            - **Data Guard:** Which DB owns truth + exact plain-English guard (conditional update, row lock, or idempotency key) and why.
+            - **Storage Scale:** Partition/index keys, Redis key + TTL + rough capacity note (read/write ratio).
+            - **Async Events:** Kafka (or SQS) topic/partition key, consumer groups, and how duplicate or out-of-order events are handled.
+            - **Failure Mode:** Fail-open vs fail-closed, timeout/retry/DLQ fallback, and what stays up during a partial outage.
             - **Main Trade-off:** Clear pro vs con (e.g., strict accuracy vs latency, simplicity vs global scale).
             """
 

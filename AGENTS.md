@@ -324,10 +324,15 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Decision**: Added a `HUMAN-WRITABLE CODE RULE` to both `buildSystemInstruction(mode: .coding)` and the `[MODE: CODING]` clause inside `.auto` in `SpatialHUD.swift`. Enforces clear variable names, simple `for`/`if`/`else` steps, standard library primitives (`dict`, `set`, `list`, `deque`, `heapq`, `Counter`), and brief `#` comments while forbidding clever one-liners, nested comprehensions, walrus operators (`:=`), unnecessary abstractions, and obscure tricks.
 * **Engineering Rationale**: Straightforward, human-looking Python 3 is faster to type, easier to explain aloud, and much less error-prone to debug during live follow-ups than compressed "AI-clever" code, while preserving strong Big-O complexity.
 
-### ADR-035: Two-Word Cap on System Design `STEP-BY-STEP FLOW` Step Titles
+### ADR-035: Two-Word Cap on System Design `STEP-BY-STEP FLOW` & Trade-off Bullet Titles
 * **Status**: Accepted & Implemented
-* **Decision**: Updated all three `FLOW:` prompt templates in `SpatialHUD.swift` (`.systemDesign` initial, `.systemDesign` follow-up, and `.auto` `[MODE: DESIGN]`) to require **MAX 2 words** per step heading (forbidding `&`, `/`, or `+` stuffing extra words) and aligned all 7 few-shot example bullets accordingly (`API Gateway`, `Redis Read`, `Cache Miss`, `Atomic Write`, `Clear Outcome`, `Outbox Publish`, `Async Consumers`).
-* **Engineering Rationale**: Shorter 2-word headings make the live `STEP-BY-STEP FLOW` card dramatically faster to scan with peripheral vision during an interview without slowing spoken delivery.
+* **Decision**: Updated all three System Design prompt templates in `SpatialHUD.swift` (`.systemDesign` initial, `.systemDesign` follow-up, and `.auto` `[MODE: DESIGN]`) to require **MAX 2 words** per heading (forbidding `&`, `/`, or `+` stuffing extra words) for both `FLOW:` step titles (`API Gateway`, `Redis Read`, `Cache Miss`, `Atomic Write`, `Clear Outcome`, `Outbox Publish`, `Async Consumers`) and Card 3 trade-off bullet labels (`Data Guard`, `Storage Scale`, `Async Events`, `Failure Mode`, `Main Trade-off`; follow-up: `What Changes`, `Async Impact`, `Key Benefit`, `Main Risk`).
+* **Engineering Rationale**: Shorter 2-word headings make both the `STEP-BY-STEP FLOW` and `CORE CHOICES & TRADE-OFFS` cards dramatically faster to scan with peripheral vision during an interview without slowing spoken delivery.
+
+### ADR-036: Diagram-Aligned Assumptions Instead of Open-Ended Clarifying Questions (`Opt + 3` & Auto Mode)
+* **Status**: Accepted & Implemented
+* **Decision**: Renamed System Design Card 1 header from `Scope & Clarifications` to `Scope & Assumptions` (`cardHeaders(for:)` + `.systemDesign` initial + `.auto` `[MODE: DESIGN]`). Replaced open-ended clarifying questions with 1–2 explicit first-person `"I'll assume ..."` statements strictly aligned with what is drawn in Card 2's ASCII diagram, closing with a brief check-in to adjust if desired.
+* **Engineering Rationale**: Asking open-ended questions (e.g., *"or also live streaming?"*) invites out-of-scope requirements absent from the diagram; stating diagram-aligned assumptions signals senior ownership while keeping initial walkthrough and diagram strictly synchronized (any interviewer override cleanly routes as a follow-up turn).
 
 ---
 
