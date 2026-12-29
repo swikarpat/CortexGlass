@@ -396,8 +396,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
         }
     }
 
-    var autoModeEnabled: Bool = true
-    var currentMode: Mode = .auto
+    var autoModeEnabled: Bool = false
+    var currentMode: Mode = .behavioralProjects
     var lastResolvedMode: Mode? = nil
 
     func toggleAutoMode() {
@@ -1874,7 +1874,7 @@ struct PythonSyntaxHighlighter {
         if autoModeEnabled {
             modeSectionHtml = """
             <div class="card" style="margin-bottom: 12px; padding: 14px 16px;">
-                <div class="card-label label-speech"><span>SINGLE AUTO MODE (DEFAULT)</span><span class="hk">Opt + A</span></div>
+                <div class="card-label label-speech"><span>SINGLE AUTO MODE (OPT + A)</span><span class="hk">Opt + A</span></div>
                 <div style="font-size: 12px; color: var(--text); line-height: 1.55; margin-bottom: 10px;">
                     Automatically detects <strong>Coding / Python 3</strong> (new, bug-fix, optimize), <strong>System Design</strong> (Kafka + ASCII + Flow), or <strong>Behavioral, Projects & Concepts</strong> from voice + screen.
                 </div>
@@ -1914,7 +1914,7 @@ struct PythonSyntaxHighlighter {
                     </div>
                 </div>
                 <div style="font-size: 11.5px; color: var(--text-muted);">
-                    Press <span class="hk">Opt + S</span> → <span class="hk">Opt + Return</span> to solve, or <span class="hk">Opt + A</span> to return to Auto Mode.
+                    Press <span class="hk">Opt + S</span> → <span class="hk">Opt + Return</span> to solve, or <span class="hk">Opt + A</span> to switch to Auto Mode.
                 </div>
             </div>
             """
@@ -1948,7 +1948,7 @@ struct PythonSyntaxHighlighter {
                 <div><span class="hk">Opt + 7</span> / <span class="hk">8</span> : Snap Top-Left / Top-Right</div>
                 <div><span class="hk">Opt + Z</span> : Stealth Toggle</div>
                 <div><span class="hk">Opt + R</span> : Reset Session Buffer</div>
-                <div><span class="hk">Opt + O</span> : Clean Quit App</div>
+                <div><span class="hk">Opt + Q</span> : Clean Quit App</div>
                 <div><span class="hk">Mouse Drag</span> : Drag header to move</div>
             </div>
         </div>
@@ -2695,7 +2695,7 @@ struct PythonSyntaxHighlighter {
         // Option + A           : Toggle Single Auto Mode ON/OFF (Manual Opt + 1 / 2 / 3)
         // Option + 1..3        : Manual modes when Auto is OFF (1=General, 2=Coding, 3=Design); swallowed when ON
         // Option + 4           : Actively suppressed (prevents ¢ leak)
-        // Option + O           : Clean Quit Application
+        // Option + Q           : Clean Quit Application (Opt + O remains suppressed; note SpatialVision also uses Opt + Q)
         // Option + Z           : Stealth HUD Visibility Toggle
         // Option + I           : Interactive Mouse Toggle
         // Option + R           : Reset Session Buffers & Clear HUD
@@ -2715,7 +2715,7 @@ struct PythonSyntaxHighlighter {
         // Option + 8           : Snap Top-Right Corner
         let binds: [(UInt32, Int)] = [
             (1, kVK_ANSI_S), (2, kVK_Return), (3, kVK_ANSI_1), (4, kVK_ANSI_2), (5, kVK_ANSI_3), (29, kVK_ANSI_A),
-            (7, kVK_ANSI_O), (8, kVK_ANSI_Z), (9, kVK_ANSI_I), (10, kVK_ANSI_R), (11, kVK_DownArrow), (12, kVK_UpArrow),
+            (7, kVK_ANSI_Q), (8, kVK_ANSI_Z), (9, kVK_ANSI_I), (10, kVK_ANSI_R), (11, kVK_DownArrow), (12, kVK_UpArrow),
             (13, kVK_ANSI_LeftBracket), (14, kVK_ANSI_RightBracket), (15, kVK_ANSI_Minus), (16, kVK_ANSI_Equal),
             (17, kVK_LeftArrow), (18, kVK_RightArrow), (19, kVK_ANSI_H), (20, kVK_ANSI_L), (21, kVK_ANSI_K), (22, kVK_ANSI_J),
             (23, kVK_ANSI_U), (24, kVK_ANSI_D), (25, kVK_ANSI_5), (26, kVK_ANSI_6), (27, kVK_ANSI_7), (28, kVK_ANSI_8)
