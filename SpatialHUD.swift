@@ -454,7 +454,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
     func applicationDidFinishLaunching(_ n: Notification) {
         NSApp.setActivationPolicy(.accessory)
         let s = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        panel = SpatialPanel(rect: NSRect(x: s.maxX - 560, y: s.maxY - 740, width: 540, height: 720))
+        let startX = floor(s.midX)
+        let rightRect = NSRect(x: startX, y: s.minY, width: s.maxX - startX, height: s.height)
+        panel = SpatialPanel(rect: rightRect)
+        panel.setFrame(rightRect, display: true)
         panel.alphaValue = opacity
         updateBorder()
 
@@ -2838,7 +2841,7 @@ struct PythonSyntaxHighlighter {
         guard let s = NSScreen.main?.visibleFrame else { return }
         var f = panel.frame
         let nw = max(340, min(s.width * 0.80, f.width * d))
-        let nh = max(380, min(s.height * 0.95, f.height * d))
+        let nh = max(380, min(s.height, f.height * d))
         let newX = max(s.minX, min(s.maxX - nw, f.origin.x))
         let newY = max(s.minY, min(s.maxY - nh, f.maxY - nh))
         f.origin = CGPoint(x: newX, y: newY)

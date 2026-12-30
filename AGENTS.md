@@ -334,6 +334,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Decision**: Renamed System Design Card 1 header from `Scope & Clarifications` to `Scope & Assumptions` (`cardHeaders(for:)` + `.systemDesign` initial + `.auto` `[MODE: DESIGN]`). Replaced open-ended clarifying questions with 1–2 explicit first-person `"I'll assume ..."` statements strictly aligned with what is drawn in Card 2's ASCII diagram, closing with a brief check-in to adjust if desired.
 * **Engineering Rationale**: Asking open-ended questions (e.g., *"or also live streaming?"*) invites out-of-scope requirements absent from the diagram; stating diagram-aligned assumptions signals senior ownership while keeping initial walkthrough and diagram strictly synchronized (any interviewer override cleanly routes as a follow-up turn).
 
+### ADR-037: Full Right-Half Default Launch Geometry (`visibleFrame`)
+* **Status**: Accepted & Implemented
+* **Decision**: Updated `applicationDidFinishLaunching` in `SpatialHUD.swift` to launch occupying the entire right half of `NSScreen.main?.visibleFrame`: `x = floor(s.midX)`, `width = s.maxX - floor(s.midX)`, `y = s.minY`, `height = s.height` (with explicit `panel.setFrame(rightRect, display: true)`), replacing the previous `540x720` top-right offset rectangle. Lifted `scaleWindow` height cap from `s.height * 0.95` to `s.height`.
+* **Engineering Rationale**: Gives maximum readability for wide ASCII diagrams, `STEP-BY-STEP FLOW` cards, and Python code while leaving the entire left half unobstructed for CodePair / shared screens and staying flush beneath the menu bar and above the Dock.
+
 ---
 
 ## 5. Build & Compilation Commands & Non-IDE Launching
