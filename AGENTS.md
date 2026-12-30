@@ -97,8 +97,8 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 | **`Option + S`** | Solve & Autonomously Type | **Zero** | Unified full-desktop OCR -> Gemini REST code generation -> Human BiometricTyper HID typing. |
 | **`Option + T`** | Full-Screen OCR & Diagnose Drawer | **Zero** | Captures full desktop -> Diagnoses test failures/console output -> Renders dark-mode HTML in HUD. |
 | **`Option + Z`** | Stealth Visibility Toggle | **Zero** | In-place visual toggle (`0.0` $\leftrightarrow$ `currentOpacity`); never steals focus. |
-| **`Option + -`** | Decrease Opacity (-0.10) | **Zero** | Lowers HUD window opacity in-place down to minimum 20% stealth threshold. |
-| **`Option + =`** | Increase Opacity (+0.10) | **Zero** | Increases HUD window opacity in-place up to 100% maximum. |
+| **`Option + -`** | Decrease Opacity (-0.20) | **Zero** | Lowers HUD window opacity in-place in 20% steps down to minimum 20% stealth threshold. |
+| **`Option + =`** | Increase Opacity (+0.20) | **Zero** | Increases HUD window opacity in-place in 20% steps up to 100% maximum. |
 | **`Option + [`** | Shrink Diagnostic HUD (0.90x) | **Zero** | In-place scale down anchored to top/right margins (min 340x380px) via `setFrame`. |
 | **`Option + ]`** | Expand Diagnostic HUD (1.10x) | **Zero** | In-place scale up anchored to top/right margins (max 75% W, 92% H) via `setFrame`. |
 | **`Option + Down`** | Remote Scroll Down (+350px) | **Zero** | Injects `window.scrollBy({top: 350, behavior: 'smooth'})` directly into `WKWebView`. |
@@ -339,6 +339,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Decision**: Updated `applicationDidFinishLaunching` in `SpatialHUD.swift` to launch occupying the entire right half of `NSScreen.main?.visibleFrame`: `x = floor(s.midX)`, `width = s.maxX - floor(s.midX)`, `y = s.minY`, `height = s.height` (with explicit `panel.setFrame(rightRect, display: true)`), replacing the previous `540x720` top-right offset rectangle. Lifted `scaleWindow` height cap from `s.height * 0.95` to `s.height`. Updated `Opt + -` / `Opt + =` opacity steps from `±0.10` to `±0.20` (`100% → 80% → 60% → 40% → 20%`) with rounded percentage math so toast labels never drift (e.g., `59%`).
 * **Engineering Rationale**: Gives maximum readability for wide ASCII diagrams, `STEP-BY-STEP FLOW` cards, and Python code while leaving the entire left half unobstructed for CodePair / shared screens and staying flush beneath the menu bar and above the Dock.
 
+### ADR-038: Sync `SpatialVision.swift` `GeminiRESTClient` to 7-Model Cascade, `thought` Filtering & 20% Opacity
+* **Status**: Accepted & Implemented
+* **Decision**: Upgraded `GeminiRESTClient.executeGeminiRequest` in `SpatialVision.swift` from the stale 6-model list (`gemini-2.5-flash` / `3.7-flash` / `3.5-flash`, `temperature: 0.1`, `15.0s` timeout, `429/404`-only failover) to the benchmarked 7-model Free-tier cascade (`gemini-3-flash-preview` → `gemini-3.1-flash-lite` → `gemini-3.5-flash-lite` → `gemini-4-hydrogen` → `gemini-helium` → `gemini-3.6-flash` → `gemini-3.8-flash`, honoring optional `GEMINI_MODEL` override), `thinkingLevel: "LOW"` (omitting `temperature` on Gemini 3+/4), `8.0s` per-model timeout, failover on HTTP `429`/`404`/`503`/`400` and parse/empty errors, and explicit filtering of `part["thought"] == true`. Aligned `Opt + -` / `Opt + =` opacity steps to `±0.20` with rounded percentages.
+* **Engineering Rationale**: Restores `1,100 RPD` Free-tier headroom and fast failover to `SpatialVision`, and critically prevents `BiometricTyper` from ever typing Gemini 3/4 reasoning `thought` tokens into an assessment editor.
+
 ---
 
 ## 5. Build & Compilation Commands & Non-IDE Launching
@@ -351,7 +356,7 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
   - **Spotlight Search (Recommended Default)**: Press **`Cmd + Space`**, type **`SpatialHUD`**, and press **`Return`**. Runs silently in background with zero dock icon (`LSUIElement = true`).
   - **Finder**: Open `/Applications/SpatialHUD.app`.
 * **Stop Application Without Antigravity IDE**:
-  - Press **`Option + O`** directly from keyboard.
+  - Press **`Option + Q`** directly from keyboard.
 * **Compile On-Device Neural Vision Engine**:
   `swiftc -O SpatialVision.swift -o SpatialVision`
 

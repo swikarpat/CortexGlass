@@ -541,14 +541,41 @@ class GeminiRESTClient {
         guard let apiKey = resolveAPIKey() else {
             throw NSError(domain: "SpatialVision", code: 401, userInfo: [NSLocalizedDescriptionKey: "GEMINI_API_KEY missing"])
         }
-        let models = ["gemini-2.5-flash", "gemini-flash-latest", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.6-flash"]
+        let defaultModels = [
+            "gemini-3-flash-preview",
+            "gemini-3.1-flash-lite",
+            "gemini-3.5-flash-lite",
+            "gemini-4-hydrogen",
+            "gemini-helium",
+            "gemini-3.6-flash",
+            "gemini-3.8-flash"
+        ]
+        var models = defaultModels
+        if let envModel = ProcessInfo.processInfo.environment["GEMINI_MODEL"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !envModel.isEmpty {
+            models = [envModel] + defaultModels.filter { $0 != envModel }
+        }
         var lastError: Error? = nil
 
         for model in models {
             guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent?key=\(apiKey)") else { continue }
             var request = URLRequest(url: url)
-            request.httpMethod = "POST"; request.setValue("application/json", forHTTPHeaderField: "Content-Type"); request.timeoutInterval = 15.0
-            let body: [String: Any] = ["contents": [["parts": [["text": prompt]]]], "generationConfig": ["temperature": 0.1, "maxOutputTokens": 4096]]
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.timeoutInterval = 8.0
+
+            var genConfig: [String: Any] = ["maxOutputTokens": 4096]
+            if model.hasPrefix("gemini-2.5") {
+                genConfig["temperature"] = 0.1
+                genConfig["thinkingConfig"] = ["thinkingBudget": 0]
+            } else {
+                // Omit temperature on Gemini 3+/4; LOW thinking keeps latency low and prevents hangs.
+                genConfig["thinkingConfig"] = ["thinkingLevel": "LOW"]
+            }
+            let body: [String: Any] = [
+                "contents": [["parts": [["text": prompt]]]],
+                "generationConfig": genConfig
+            ]
 
             do {
                 request.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -559,19 +586,35 @@ class GeminiRESTClient {
                     guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                           let candidates = json["candidates"] as? [[String: Any]],
                           let content = candidates.first?["content"] as? [String: Any],
-                          let parts = content["parts"] as? [[String: Any]],
-                          let text = parts.first?["text"] as? String else {
-                        throw NSError(domain: "SpatialVision", code: 502, userInfo: [NSLocalizedDescriptionKey: "Parse failure on \(model)"])
+                          let parts = content["parts"] as? [[String: Any]] else {
+                        print("⚠️ Parse failure on '\(model)'. Failing over to next model...")
+                        lastError = NSError(domain: "SpatialVision", code: 502, userInfo: [NSLocalizedDescriptionKey: "Parse failure on \(model)"])
+                        continue
                     }
+                    // Strip reasoning/thought parts so BiometricTyper never types model thoughts into the editor.
+                    let answerParts = parts.filter { ($0["thought"] as? Bool) != true }
+                    let text = answerParts.compactMap { $0["text"] as? String }.joined()
+                    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        print("⚠️ Empty non-thought response on '\(model)'. Failing over to next model...")
+                        lastError = NSError(domain: "SpatialVision", code: 502, userInfo: [NSLocalizedDescriptionKey: "Empty response on \(model)"])
+                        continue
+                    }
+                    print("✅ Gemini responded via \(model)")
                     return isRawHTML ? text : sanitizeGeneratedCode(text)
                 }
-                let errBody = String(data: data, encoding: .utf8) ?? "HTTP \(httpResp.statusCode)"
+                let errBody = String((String(data: data, encoding: .utf8) ?? "HTTP \(httpResp.statusCode)").prefix(200))
                 let err = NSError(domain: "SpatialVision", code: httpResp.statusCode, userInfo: [NSLocalizedDescriptionKey: "Gemini HTTP error (\(model)): \(errBody)"])
-                if httpResp.statusCode == 429 || httpResp.statusCode == 404 {
+                if httpResp.statusCode == 429 || httpResp.statusCode == 404 || httpResp.statusCode == 503 || httpResp.statusCode == 400 {
                     print("⚠️ Gemini model '\(model)' returned HTTP \(httpResp.statusCode). Failing over to next model...")
                     lastError = err
-                } else { throw err }
-            } catch { lastError = error }
+                    continue
+                } else {
+                    throw err
+                }
+            } catch {
+                print("⚠️ Gemini request failed on '\(model)': \(error.localizedDescription). Failing over...")
+                lastError = error
+            }
         }
         throw lastError ?? NSError(domain: "SpatialVision", code: 500, userInfo: [NSLocalizedDescriptionKey: "All Gemini models exhausted."])
     }
@@ -640,8 +683,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             (4, kVK_ANSI_I),             // Option + I : Interactive Mouse Toggle
             (5, kVK_ANSI_LeftBracket),   // Option + [ : Scale HUD Down (0.90x)
             (6, kVK_ANSI_RightBracket),  // Option + ] : Scale HUD Up (1.10x)
-            (7, kVK_ANSI_Minus),         // Option + - : Decrease Opacity (-0.10)
-            (8, kVK_ANSI_Equal),         // Option + = : Increase Opacity (+0.10)
+            (7, kVK_ANSI_Minus),         // Option + - : Decrease Opacity (-0.20)
+            (8, kVK_ANSI_Equal),         // Option + = : Increase Opacity (+0.20)
             (9, kVK_DownArrow),          // Option + Down : Scroll Content Down (+350px)
             (10, kVK_UpArrow),           // Option + Up : Scroll Content Up (-350px)
             (11, kVK_ANSI_R),            // Option + R : Reset Buffers & State to IDLE
@@ -677,8 +720,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         case 4: toggleOverlayInteractivity()
         case 5: scaleOverlay(0.90)
         case 6: scaleOverlay(1.10)
-        case 7: adjustOpacity(-0.10)
-        case 8: adjustOpacity(+0.10)
+        case 7: adjustOpacity(-0.20)
+        case 8: adjustOpacity(+0.20)
         case 9: scrollOverlay(delta: 350)
         case 10: scrollOverlay(delta: -350)
         case 11: resetAll()
@@ -722,12 +765,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func adjustOpacity(_ delta: CGFloat) {
-        currentOpacity = min(1.0, max(0.20, currentOpacity + delta))
+        currentOpacity = min(1.0, max(0.20, ((currentOpacity + delta) * 100).rounded() / 100.0))
         diagnosticPanel.alphaValue = currentOpacity
         if diagnosticPanel.alphaValue > 0.05 {
             diagnosticPanel.orderFront(nil)
         }
-        print("🌓 Spatial HUD Opacity: \(Int(currentOpacity * 100))%")
+        print("🌓 Spatial HUD Opacity: \(Int((currentOpacity * 100).rounded()))%")
     }
 
     func toggleOverlayVisibility() {
