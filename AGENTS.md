@@ -344,6 +344,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Decision**: Upgraded `GeminiRESTClient.executeGeminiRequest` in `SpatialVision.swift` from the stale 6-model list (`gemini-2.5-flash` / `3.7-flash` / `3.5-flash`, `temperature: 0.1`, `15.0s` timeout, `429/404`-only failover) to the benchmarked 7-model Free-tier cascade (`gemini-3-flash-preview` → `gemini-3.1-flash-lite` → `gemini-3.5-flash-lite` → `gemini-4-hydrogen` → `gemini-helium` → `gemini-3.6-flash` → `gemini-3.8-flash`, honoring optional `GEMINI_MODEL` override), `thinkingLevel: "LOW"` (omitting `temperature` on Gemini 3+/4), `8.0s` per-model timeout, failover on HTTP `429`/`404`/`503`/`400` and parse/empty errors, and explicit filtering of `part["thought"] == true`. Aligned `Opt + -` / `Opt + =` opacity steps to `±0.20` with rounded percentages.
 * **Engineering Rationale**: Restores `1,100 RPD` Free-tier headroom and fast failover to `SpatialVision`, and critically prevents `BiometricTyper` from ever typing Gemini 3/4 reasoning `thought` tokens into an assessment editor.
 
+### ADR-039: Multimodal Downscaled JPEG Vision in `SpatialVision.swift` (`Opt + S` & `Opt + T`)
+* **Status**: Accepted & Implemented
+* **Decision**: Added `ScreenSnapshot` and `SpatialOCRManager.encodeResizedJPEG(from:maxLongEdge:quality:)` (`1440`px max long edge, `0.72` JPEG quality, matching `SpatialHUD.swift`) reusing the existing `SCScreenshotManager.captureImage` `CGImage`. Attached the JPEG as `inlineData` (`image/jpeg`) alongside stitched Vision OCR text in both `requestSolution` (`Opt + S`) and `requestDiagnosticAssistance` (`Opt + T`).
+* **Engineering Rationale**: Vision OCR captures text inside images but flattens 2D tables, loses tree/graph edges and arrows, and drops visual error highlights/indentation cues; attaching the resized JPEG restores full visual comprehension with zero extra screenshots.
+
 ---
 
 ## 5. Build & Compilation Commands & Non-IDE Launching

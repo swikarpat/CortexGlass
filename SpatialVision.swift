@@ -400,12 +400,51 @@ class BiometricTyper {
 // ============================================================================
 // 6. Unified Full-Desktop OCR & Sliding Overlap Deduplicator
 // ============================================================================
+struct ScreenSnapshot {
+    let ocrText: String
+    let jpegData: Data?
+}
+
 class SpatialOCRManager {
     static let shared = SpatialOCRManager()
     private var accumulatedScreenLines: [String] = []
     func reset() { accumulatedScreenLines.removeAll() }
 
-    func captureFullScreen() async -> String? {
+    private static func encodeResizedJPEG(from cgImage: CGImage, maxLongEdge: CGFloat = 1440, quality: CGFloat = 0.72) -> Data? {
+        let srcW = CGFloat(cgImage.width)
+        let srcH = CGFloat(cgImage.height)
+        guard srcW > 0, srcH > 0 else { return nil }
+
+        let longEdge = max(srcW, srcH)
+        let scale = longEdge > maxLongEdge ? (maxLongEdge / longEdge) : 1.0
+        let dstW = max(1, Int((srcW * scale).rounded()))
+        let dstH = max(1, Int((srcH * scale).rounded()))
+
+        let targetImage: CGImage
+        if scale < 1.0 {
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            guard let ctx = CGContext(
+                data: nil,
+                width: dstW,
+                height: dstH,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return nil }
+            ctx.interpolationQuality = .high
+            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: dstW, height: dstH))
+            guard let scaled = ctx.makeImage() else { return nil }
+            targetImage = scaled
+        } else {
+            targetImage = cgImage
+        }
+
+        let rep = NSBitmapImageRep(cgImage: targetImage)
+        return rep.representation(using: .jpeg, properties: [.compressionFactor: quality])
+    }
+
+    func captureFullScreen() async -> ScreenSnapshot? {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             guard let display = content.displays.first else { return nil }
@@ -416,20 +455,21 @@ class SpatialOCRManager {
             config.width = Int(display.width); config.height = Int(display.height); config.showsCursor = false
             let filter = SCContentFilter(display: display, excludingWindows: excluded)
             let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            let jpegData = Self.encodeResizedJPEG(from: image)
 
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = .accurate; request.usesLanguageCorrection = false; request.recognitionLanguages = ["en-US"]
             try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
-            guard let results = request.results, !results.isEmpty else { return nil }
-
-            let sortedLines = results.compactMap { obs -> (text: String, box: CGRect)? in
+            let sortedLines: [String] = (request.results ?? []).compactMap { obs -> (text: String, box: CGRect)? in
                 guard let text = obs.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
                 return (text, obs.boundingBox)
             }
             .sorted { $0.box.midY > $1.box.midY }
             .map { $0.text }
 
-            return stitchScrollBuffer(incomingLines: sortedLines)
+            let stitched = stitchScrollBuffer(incomingLines: sortedLines)
+            if stitched.isEmpty && jpegData == nil { return nil }
+            return ScreenSnapshot(ocrText: stitched, jpegData: jpegData)
         } catch {
             print("❌ OCR Error: \(error.localizedDescription)")
             return nil
@@ -477,11 +517,14 @@ class GeminiRESTClient {
         return nil
     }
 
-    func requestSolution(screenText: String) async throws -> String {
+    func requestSolution(screenText: String, imageData: Data? = nil) async throws -> String {
+        let visionNote = imageData != nil
+            ? "\nNOTE: A live screenshot of the screen is attached alongside the OCR text. Inspect it directly for diagrams, tree/graph edges, tables, matrix layouts, indentation, and constraints that OCR may flatten."
+            : ""
         let prompt = """
         You are an elite competitive programmer in an automated assessment.
         FULL DESKTOP / SCREEN CONTEXT (Problem statement, code editor, and visible constraints):
-        \(screenText)
+        \(screenText)\(visionNote)
 
         TASK:
         1. Parse the problem, function signature, and starter code from the screen context.
@@ -490,16 +533,19 @@ class GeminiRESTClient {
         4. Do NOT wrap output in markdown fences (```). Do NOT re-declare outer signatures.
         5. For indented languages (especially Python), prefix code with 4-space base indentation for line 0 and all subsequent lines.
         """
-        return try await executeGeminiRequest(prompt: prompt)
+        return try await executeGeminiRequest(prompt: prompt, imageData: imageData)
     }
 
-    func requestDiagnosticAssistance(screenText: String, previousSolution: String = "") async throws -> String {
+    func requestDiagnosticAssistance(screenText: String, previousSolution: String = "", imageData: Data? = nil) async throws -> String {
+        let visionNote = imageData != nil
+            ? "\nNOTE: A live screenshot of the screen is attached alongside the OCR text. Inspect it directly for diagrams, tables, red error underlines, diff highlights, indentation, and console output."
+            : ""
         let prompt = """
         You are an expert competitive programming debugger.
         Analyze the full desktop screen context containing the problem description, the candidate's current code, test cases, and test failure / error console output.
 
         FULL SCREEN CONTEXT:
-        \(screenText)
+        \(screenText)\(visionNote)
         \(previousSolution.isEmpty ? "" : "\nPREVIOUSLY GENERATED CODE:\n" + previousSolution)
 
         TASK:
@@ -514,7 +560,7 @@ class GeminiRESTClient {
         Use modern dark theme styling (background: #0d1117, cards: #161b22, border: #30363d, text: #e6edf3, accent: #38bdf8, code: #a5d6ff).
         Do NOT wrap the output in outer markdown backticks (```html ... ```). Return ONLY the HTML content.
         """
-        return try await executeGeminiRequest(prompt: prompt, isRawHTML: true)
+        return try await executeGeminiRequest(prompt: prompt, imageData: imageData, isRawHTML: true)
     }
 
     func formatDiagnosticHTML(_ raw: String) -> String {
@@ -537,7 +583,7 @@ class GeminiRESTClient {
         return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>\(css)</style></head><body><div class=\"header-badge\">LIVE DIAGNOSTIC HUD</div>\(body)</body></html>"
     }
 
-    private func executeGeminiRequest(prompt: String, isRawHTML: Bool = false) async throws -> String {
+    private func executeGeminiRequest(prompt: String, imageData: Data? = nil, isRawHTML: Bool = false) async throws -> String {
         guard let apiKey = resolveAPIKey() else {
             throw NSError(domain: "SpatialVision", code: 401, userInfo: [NSLocalizedDescriptionKey: "GEMINI_API_KEY missing"])
         }
@@ -572,8 +618,17 @@ class GeminiRESTClient {
                 // Omit temperature on Gemini 3+/4; LOW thinking keeps latency low and prevents hangs.
                 genConfig["thinkingConfig"] = ["thinkingLevel": "LOW"]
             }
+            var parts: [[String: Any]] = [["text": prompt]]
+            if let imgData = imageData, !imgData.isEmpty {
+                parts.append([
+                    "inlineData": [
+                        "mimeType": "image/jpeg",
+                        "data": imgData.base64EncodedString()
+                    ]
+                ])
+            }
             let body: [String: Any] = [
-                "contents": [["parts": [["text": prompt]]]],
+                "contents": [["parts": parts]],
                 "generationConfig": genConfig
             ]
 
@@ -800,27 +855,28 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         print("🖱️ Spatial HUD Interactivity: \(diagnosticPanel.isInteractive ? "ENABLED (Clicks Accepted)" : "DISABLED (Pass-Through)")")
     }
 
-    private func captureScreenOrReportError() async -> String? {
-        guard let text = await SpatialOCRManager.shared.captureFullScreen() else {
+    private func captureScreenOrReportError() async -> ScreenSnapshot? {
+        guard let snap = await SpatialOCRManager.shared.captureFullScreen() else {
             await MainActor.run { self.pillView.applyState(.error("OCR FAILED")) }
             return nil
         }
-        return text
+        return snap
     }
 
     func triggerSolvePipeline() {
         pillView.applyState(.analyzing)
         Task { [weak self] in
-            guard let self = self, let screenText = await self.captureScreenOrReportError() else { return }
-            self.lastProblemText = screenText
-            print("⚡ Problem & Screen Analyzed (\(screenText.count) chars). Calling Gemini REST...")
+            guard let self = self, let snap = await self.captureScreenOrReportError() else { return }
+            self.lastProblemText = snap.ocrText
+            let imgKB = (snap.jpegData?.count ?? 0) / 1024
+            print("⚡ Problem & Screen Analyzed (\(snap.ocrText.count) chars OCR, \(imgKB) KB JPEG). Calling Gemini REST...")
 
             do {
-                let code = try await GeminiRESTClient.shared.requestSolution(screenText: screenText)
+                let code = try await GeminiRESTClient.shared.requestSolution(screenText: snap.ocrText, imageData: snap.jpegData)
                 self.lastGeneratedCode = code
                 print("🎯 Optimal Code Generated (\(code.count) chars). Beginning Biometric Typing...")
                 await MainActor.run {
-                    BiometricTyper.shared.typeCode(code, starterCode: screenText) { [weak self] state in
+                    BiometricTyper.shared.typeCode(code, starterCode: snap.ocrText) { [weak self] state in
                         self?.handleProgressState(state)
                     }
                 }
@@ -840,13 +896,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         pillView.applyState(.evaluating)
 
         Task { [weak self] in
-            guard let self = self, let screenText = await self.captureScreenOrReportError() else { return }
-            print("🔍 Diagnosing Screen & Test Console Drawer (\(screenText.count) chars)...")
+            guard let self = self, let snap = await self.captureScreenOrReportError() else { return }
+            let imgKB = (snap.jpegData?.count ?? 0) / 1024
+            print("🔍 Diagnosing Screen & Test Console Drawer (\(snap.ocrText.count) chars OCR, \(imgKB) KB JPEG)...")
 
             do {
                 let diagnosticHTML = try await GeminiRESTClient.shared.requestDiagnosticAssistance(
-                    screenText: screenText,
-                    previousSolution: self.lastGeneratedCode
+                    screenText: snap.ocrText,
+                    previousSolution: self.lastGeneratedCode,
+                    imageData: snap.jpegData
                 )
                 let formattedHTML = GeminiRESTClient.shared.formatDiagnosticHTML(diagnosticHTML)
 
