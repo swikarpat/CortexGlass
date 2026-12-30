@@ -2764,8 +2764,8 @@ struct PythonSyntaxHighlighter {
         case 12: webView.evaluateJavaScript("window.scrollBy({top: -320, behavior: 'smooth'});", completionHandler: nil)
         case 13: scaleWindow(0.90) // Opt + [
         case 14: scaleWindow(1.10) // Opt + ]
-        case 15: adjustOpacity(-0.10) // Opt + - : Decrease Opacity (more transparent / see-through)
-        case 16: adjustOpacity(+0.10) // Opt + = : Increase Opacity (more solid / opaque)
+        case 15: adjustOpacity(-0.20) // Opt + - : Decrease Opacity (more transparent / see-through)
+        case 16: adjustOpacity(+0.20) // Opt + = : Increase Opacity (more solid / opaque)
         case 17, 19: moveWindow(dx: -60, dy: 0) // Opt + Left Arrow or Opt + H
         case 18, 20: moveWindow(dx: 60, dy: 0)  // Opt + Right Arrow or Opt + L
         case 21, 23: moveWindow(dx: 0, dy: 60)  // Opt + K or Opt + U (Up)
@@ -2780,9 +2780,9 @@ struct PythonSyntaxHighlighter {
 
     // Zero-Focus Opacity & Transparency Control (Read behind HUD)
     func adjustOpacity(_ delta: CGFloat) {
-        opacity = min(1.0, max(0.20, opacity + delta))
+        opacity = min(1.0, max(0.20, ((opacity + delta) * 100).rounded() / 100.0))
         panel.alphaValue = opacity
-        let pct = Int(opacity * 100)
+        let pct = Int((opacity * 100).rounded())
         let js = """
         (function() {
             var el = document.getElementById('hud-opacity-toast');

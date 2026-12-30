@@ -77,8 +77,8 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 | :--- | :--- | :--- |
 | **Option + S** | Start Session Recording | Engages manual audio sample accumulation and caches baseline screen OCR. HUD border turns Vivid Amber/Red. |
 | **Option + Return** | Stop Session & Solve | Halts accumulation, runs Whisper ANE + Vision OCR in parallel, streams Gemini REST response into HUD. Border turns Neon Gold. |
-| **Option + -** | Decrease Opacity (-0.10) | Lowers HUD window opacity in-place down to minimum 20% ghost mode to read code/windows directly behind HUD. |
-| **Option + =** | Increase Opacity (+0.10) | Increases HUD window opacity in-place up to 100% solid Daylight glassmorphism. |
+| **Option + -** | Decrease Opacity (-0.20) | Lowers HUD window opacity in-place in 20% steps (100% -> 80% -> 60% -> 40% -> 20%) to read code/windows directly behind HUD. |
+| **Option + =** | Increase Opacity (+0.20) | Increases HUD window opacity in-place in 20% steps up to 100% solid Daylight glassmorphism. |
 | **Option + A** | Toggle Auto ↔ Manual Mode | Switches live (even mid-recording, keeping audio) between **Manual `Opt + 1 / 2 / 3` Mode** *(default)* and **Single Auto Mode**. |
 | **Option + 1..3** | Manual Mode Switch *(default)* | `1` Behavioral/Projects/Concepts, `2` Coding/DSA (Python 3), `3` System Design. Safely swallowed (ignored, no `¡™£` leak) while Auto Mode is ON. |
 | **Option + 4** | Suppressed | Actively swallowed via Carbon suppression matrix (`id: 9999`) so accidental taps never leak `¢` into editors. |
@@ -334,9 +334,9 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Decision**: Renamed System Design Card 1 header from `Scope & Clarifications` to `Scope & Assumptions` (`cardHeaders(for:)` + `.systemDesign` initial + `.auto` `[MODE: DESIGN]`). Replaced open-ended clarifying questions with 1–2 explicit first-person `"I'll assume ..."` statements strictly aligned with what is drawn in Card 2's ASCII diagram, closing with a brief check-in to adjust if desired.
 * **Engineering Rationale**: Asking open-ended questions (e.g., *"or also live streaming?"*) invites out-of-scope requirements absent from the diagram; stating diagram-aligned assumptions signals senior ownership while keeping initial walkthrough and diagram strictly synchronized (any interviewer override cleanly routes as a follow-up turn).
 
-### ADR-037: Full Right-Half Default Launch Geometry (`visibleFrame`)
+### ADR-037: Full Right-Half Default Launch Geometry (`visibleFrame`) & 20% Opacity Steps
 * **Status**: Accepted & Implemented
-* **Decision**: Updated `applicationDidFinishLaunching` in `SpatialHUD.swift` to launch occupying the entire right half of `NSScreen.main?.visibleFrame`: `x = floor(s.midX)`, `width = s.maxX - floor(s.midX)`, `y = s.minY`, `height = s.height` (with explicit `panel.setFrame(rightRect, display: true)`), replacing the previous `540x720` top-right offset rectangle. Lifted `scaleWindow` height cap from `s.height * 0.95` to `s.height`.
+* **Decision**: Updated `applicationDidFinishLaunching` in `SpatialHUD.swift` to launch occupying the entire right half of `NSScreen.main?.visibleFrame`: `x = floor(s.midX)`, `width = s.maxX - floor(s.midX)`, `y = s.minY`, `height = s.height` (with explicit `panel.setFrame(rightRect, display: true)`), replacing the previous `540x720` top-right offset rectangle. Lifted `scaleWindow` height cap from `s.height * 0.95` to `s.height`. Updated `Opt + -` / `Opt + =` opacity steps from `±0.10` to `±0.20` (`100% → 80% → 60% → 40% → 20%`) with rounded percentage math so toast labels never drift (e.g., `59%`).
 * **Engineering Rationale**: Gives maximum readability for wide ASCII diagrams, `STEP-BY-STEP FLOW` cards, and Python code while leaving the entire left half unobstructed for CodePair / shared screens and staying flush beneath the menu bar and above the Dock.
 
 ---
