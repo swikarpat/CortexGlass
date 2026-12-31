@@ -361,6 +361,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Decision**: Removed `Opt + C` and `Opt + T` from `SpatialVision.swift` (both actively swallowed by Carbon). Unified all capture onto **`Opt + S`** (`preserveBuffer: true`, up to 4 JPEGs keeping page 1 + latest 3; keeps an existing solution card visible when `solveCount > 0`) and all solving/debugging onto **`Opt + Return`** via `requestSolveOrDiagnose(bundle:previousSolution:solveCount:)`. Gemini emits `[MODE: SOLVE]` or `[MODE: FIX]` on line 1 (with section-header fallback) so failing test consoles and errors automatically render *Bug Diagnosis* / *Corrected Code* / *Edge Cases & Complexity* without any separate hotkey.
 * **Engineering Rationale**: Matches `SpatialHUD`'s exact 2-key muscle memory (`Opt + S` capture → `Opt + Return` solve/fix) so candidates never have to memorize extra mode keys under assessment time pressure.
 
+### ADR-042: Always-Daylight Theme for `SpatialVision` Pill & Right-Half HUD
+* **Status**: Accepted & Implemented
+* **Decision**: Converted both `PillContentView`/`PillState` and `SpatialPanel`/`HUDRenderer` (CSS tokens, Python syntax highlighting, opacity toast, and `Opt + I` active border) in `SpatialVision.swift` from dark mode to `SpatialHUD`'s high-contrast Daylight palette (frosted white `#ffffff`, slate `#0f172a` text, sky `#0284c7`, violet `#7c3aed`, emerald `#047857`, amber `#b45309`, crimson `#b91c1c`).
+* **Engineering Rationale**: Optimized for daytime 9am–5pm legibility while preserving full zero-focus-theft protection (`.nonactivatingPanel`, `canBecomeKey = false`, `canBecomeMain = false`).
+
 ---
 
 ## 5. Build & Compilation Commands & Non-IDE Launching

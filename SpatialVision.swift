@@ -25,15 +25,17 @@ enum PillState {
     case error(String)
 
     var meta: (badge: String, sub: String, icon: String, color: NSColor) {
-        let amber = NSColor(red: 0.98, green: 0.65, blue: 0.12, alpha: 0.95)
-        let cyan = NSColor(red: 0.15, green: 0.85, blue: 0.95, alpha: 1.0)
-        let green = NSColor(red: 0.10, green: 0.88, blue: 0.52, alpha: 1.0)
+        let amber = NSColor(red: 0.71, green: 0.33, blue: 0.04, alpha: 1.0) // #b45309
+        let sky   = NSColor(red: 0.01, green: 0.52, blue: 0.78, alpha: 1.0) // #0284c7
+        let green = NSColor(red: 0.02, green: 0.47, blue: 0.34, alpha: 1.0) // #047857
+        let slate = NSColor(red: 0.39, green: 0.45, blue: 0.55, alpha: 0.90) // #64748b
+        let rose  = NSColor(red: 0.73, green: 0.11, blue: 0.11, alpha: 1.0) // #b91c1c
         switch self {
         case .idle:
-            return ("READY", "[Opt+S Capture | Opt+CR Solve]", "●", NSColor(white: 0.55, alpha: 0.90))
+            return ("READY", "[Opt+S Capture | Opt+CR Solve]", "●", slate)
         case .captured(let n):
             let s = n == 1 ? "1 PAGE" : "\(n) PAGES"
-            return ("CAPTURED \(s)", "[Opt+S More | Opt+CR Solve]", "📸", cyan)
+            return ("CAPTURED \(s)", "[Opt+S More | Opt+CR Solve]", "📸", sky)
         case .analyzing(let n):
             let s = n == 1 ? "1 page" : "\(n) pages"
             return ("SOLVING...", "[OCR + \(s) -> Gemini]", "⚡", amber)
@@ -42,9 +44,9 @@ enum PillState {
         case .evaluating:
             return ("DIAGNOSING...", "[Reading Console & Code]", "⚠️", amber)
         case .diagnosticReady:
-            return ("FIX READY", "[Opt+S+CR Retry | Opt+R Next]", "🛠️", cyan)
+            return ("FIX READY", "[Opt+S+CR Retry | Opt+R Next]", "🛠️", sky)
         case .error(let msg):
-            return (msg.isEmpty ? "ERROR" : msg, "[Opt+R to Reset]", "❌", NSColor(red: 0.95, green: 0.20, blue: 0.20, alpha: 1.0))
+            return (msg.isEmpty ? "ERROR" : msg, "[Opt+R to Reset]", "❌", rose)
         }
     }
 }
@@ -64,7 +66,7 @@ class PillContentView: NSView {
         layer?.cornerRadius = 20
         layer?.masksToBounds = true
         layer?.borderWidth = 1.8
-        layer?.backgroundColor = NSColor(red: 0.06, green: 0.08, blue: 0.13, alpha: 0.92).cgColor
+        layer?.backgroundColor = NSColor(white: 0.99, alpha: 0.96).cgColor
         for (lbl, f, r) in [
             (iconLabel, NSFont.systemFont(ofSize: 13, weight: .bold), NSRect(x: 10, y: 11, width: 24, height: 20)),
             (titleLabel, NSFont.monospacedSystemFont(ofSize: 11, weight: .heavy), NSRect(x: 36, y: 20, width: 230, height: 16)),
@@ -75,8 +77,8 @@ class PillContentView: NSView {
             addSubview(lbl)
         }
         iconLabel.alignment = .center
-        titleLabel.textColor = .white
-        hintLabel.textColor = NSColor(white: 0.72, alpha: 0.9)
+        titleLabel.textColor = NSColor(red: 0.06, green: 0.09, blue: 0.16, alpha: 1.0)
+        hintLabel.textColor = NSColor(red: 0.39, green: 0.45, blue: 0.55, alpha: 1.0)
         applyState(.idle)
     }
 
@@ -87,7 +89,7 @@ class PillContentView: NSView {
         let m = state.meta
         iconLabel.stringValue = m.icon
         titleLabel.stringValue = m.badge
-        titleLabel.textColor = (m.badge == "READY") ? NSColor(white: 0.90, alpha: 1) : m.color
+        titleLabel.textColor = (m.badge == "READY") ? NSColor(red: 0.06, green: 0.09, blue: 0.16, alpha: 1.0) : m.color
         hintLabel.stringValue = m.sub
         layer?.borderColor = m.color.cgColor
     }
@@ -128,8 +130,8 @@ class SpatialPanel: NSPanel {
         contentView?.layer?.cornerRadius = 14
         contentView?.layer?.masksToBounds = true
         contentView?.layer?.borderWidth = 2.0
-        contentView?.layer?.borderColor = NSColor(red: 0.22, green: 0.74, blue: 0.97, alpha: 0.85).cgColor
-        contentView?.layer?.backgroundColor = NSColor(red: 0.05, green: 0.08, blue: 0.14, alpha: 0.95).cgColor
+        contentView?.layer?.borderColor = NSColor(red: 0.01, green: 0.52, blue: 0.78, alpha: 0.85).cgColor
+        contentView?.layer?.backgroundColor = NSColor(white: 0.99, alpha: 0.96).cgColor
     }
 
     // Never become Key/Main window so assessment browser tabs never trigger blur events.
@@ -678,16 +680,18 @@ enum HUDRenderer {
     private static func baseCSS() -> String {
         return """
         :root {
-            --bg: rgba(11, 17, 32, 0.96);
-            --card: rgba(20, 29, 47, 0.92);
-            --border: rgba(71, 85, 105, 0.45);
-            --text: #e2e8f0;
-            --muted: #94a3b8;
-            --accent: #38bdf8;
-            --green: #34d399;
-            --amber: #fbbf24;
-            --rose: #fb7185;
-            --code-bg: #0d1424;
+            --bg: rgba(255, 255, 255, 0.97);
+            --card: rgba(255, 255, 255, 0.94);
+            --border: rgba(203, 213, 225, 0.85);
+            --text: #0f172a;
+            --muted: #64748b;
+            --accent: #0284c7;
+            --green: #047857;
+            --amber: #b45309;
+            --rose: #b91c1c;
+            --code-bg: #f8fafc;
+            --code-border: #e2e8f0;
+            --shadow: 0 4px 16px -2px rgba(15, 23, 42, 0.05), 0 2px 6px -1px rgba(15, 23, 42, 0.03);
         }
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body {
@@ -695,71 +699,75 @@ enum HUDRenderer {
             font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
             font-size: 13.5px; line-height: 1.55; padding: 14px 16px 24px;
             overflow-x: hidden; overflow-y: auto;
+            backdrop-filter: blur(28px) saturate(190%); -webkit-backdrop-filter: blur(28px) saturate(190%);
             user-select: text; -webkit-user-select: text;
         }
         ::-webkit-scrollbar { width: 6px; }
-        ::-webkit-scrollbar-thumb { background: rgba(148,163,184,0.35); border-radius: 3px; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
         .hdr {
             display: flex; align-items: center; justify-content: space-between;
             padding-bottom: 10px; margin-bottom: 12px;
-            border-bottom: 1px solid var(--border);
+            border-bottom: 1px solid rgba(15, 23, 42, 0.08);
         }
         .brand { font-weight: 800; font-size: 11px; letter-spacing: 1.2px; color: var(--accent); text-transform: uppercase; }
         .badges { display: flex; align-items: center; gap: 6px; }
         .badge {
             font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 6px;
-            background: rgba(56,189,248,0.14); color: var(--accent);
-            border: 1px solid rgba(56,189,248,0.35);
+            background: rgba(14, 165, 233, 0.12); color: var(--accent);
+            border: 1px solid rgba(14, 165, 233, 0.35);
         }
-        .badge-ok { background: rgba(52,211,153,0.14); color: var(--green); border-color: rgba(52,211,153,0.35); }
-        .badge-warn { background: rgba(251,191,36,0.14); color: var(--amber); border-color: rgba(251,191,36,0.35); }
-        .badge-err { background: rgba(251,113,133,0.14); color: var(--rose); border-color: rgba(251,113,133,0.35); }
+        .badge-ok { background: rgba(16, 185, 129, 0.12); color: var(--green); border-color: rgba(16, 185, 129, 0.4); }
+        .badge-warn { background: rgba(245, 158, 11, 0.12); color: var(--amber); border-color: rgba(245, 158, 11, 0.4); }
+        .badge-err { background: rgba(239, 68, 68, 0.12); color: var(--rose); border-color: rgba(239, 68, 68, 0.35); }
         .card {
             background: var(--card); border: 1px solid var(--border);
             border-radius: 10px; padding: 12px 14px; margin-bottom: 12px;
+            box-shadow: var(--shadow);
         }
         .label {
             display: flex; align-items: center; justify-content: space-between;
             font-size: 10.5px; font-weight: 800; letter-spacing: 0.7px;
             text-transform: uppercase; margin-bottom: 8px; color: var(--accent);
         }
-        .label-green { color: var(--green); }
-        .label-amber { color: var(--amber); }
+        .label-green { color: #7c3aed; }
+        .label-amber { color: var(--green); }
         .label-rose { color: var(--rose); }
         ul { padding-left: 18px; }
         li { margin-bottom: 5px; }
         p { margin-bottom: 6px; }
-        strong { color: #f8fafc; }
+        strong { color: #0f172a; }
         .ic {
             font-family: 'SF Mono', Menlo, monospace; font-size: 12px;
-            background: rgba(56,189,248,0.12); color: #bae6fd;
+            background: #f1f5f9; border: 1px solid #cbd5e1; color: #0f172a;
             padding: 1px 5px; border-radius: 4px;
         }
         .code-box {
-            background: var(--code-bg); border: 1px solid var(--border);
+            background: var(--code-bg); border: 1px solid var(--code-border);
             border-radius: 8px; padding: 10px 0; overflow-x: auto;
             font-family: 'SF Mono', Menlo, Monaco, monospace; font-size: 12.5px; line-height: 1.55;
         }
         .ln { display: flex; padding: 0 12px; }
-        .lno { min-width: 28px; text-align: right; padding-right: 12px; color: #475569; user-select: none; font-size: 11px; }
-        .ltxt { white-space: pre; flex: 1; color: #e2e8f0; }
-        .c-kw { color: #c084fc; font-weight: 600; }
-        .c-bi { color: #38bdf8; }
-        .c-str { color: #86efac; }
-        .c-num { color: #fbbf24; }
+        .ln:hover { background: rgba(14, 165, 233, 0.06); }
+        .lno { min-width: 28px; text-align: right; padding-right: 12px; color: #94a3b8; user-select: none; font-size: 11px; }
+        .ltxt { white-space: pre; flex: 1; color: #0f172a; }
+        .c-kw { color: #7c3aed; font-weight: 600; }
+        .c-bi { color: #0284c7; }
+        .c-str { color: #15803d; }
+        .c-num { color: #c2410c; }
         .c-cm { color: #64748b; font-style: italic; }
         .copy-btn {
             font-size: 10px; font-weight: 700; padding: 3px 9px; border-radius: 5px;
-            border: 1px solid var(--border); background: rgba(30,41,59,0.9);
-            color: var(--text); cursor: pointer;
+            border: 1px solid #cbd5e1; background: #ffffff;
+            color: #475569; cursor: pointer;
         }
-        .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
-        .hk-grid { display: grid; grid-template-columns: 1fr; gap: 6px; font-size: 12.5px; color: #cbd5e1; }
+        .copy-btn:hover { background: #f1f5f9; border-color: var(--accent); color: #0f172a; }
+        .hk-grid { display: grid; grid-template-columns: 1fr; gap: 6px; font-size: 12.5px; color: #334155; }
         .hk {
-            display: inline-block; min-width: 82px; font-family: 'SF Mono', Menlo, monospace;
+            display: inline-block; min-width: 96px; font-family: 'SF Mono', Menlo, monospace;
             font-size: 11px; font-weight: 700; padding: 2px 7px; margin-right: 8px;
-            border-radius: 5px; background: rgba(56,189,248,0.12); color: #7dd3fc;
-            border: 1px solid rgba(56,189,248,0.3); text-align: center;
+            border-radius: 5px; background: #f1f5f9; color: #0f172a;
+            border: 1px solid #cbd5e1; text-align: center;
         }
         .muted { color: var(--muted); font-size: 12px; }
         """
@@ -1023,7 +1031,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             if (!el) {
                 el = document.createElement('div');
                 el.id = 'hud-opacity-toast';
-                el.style.cssText = 'position:fixed;bottom:16px;right:16px;background:rgba(15,23,42,0.92);color:#38bdf8;border:1px solid rgba(56,189,248,0.45);padding:5px 12px;border-radius:6px;font-size:11px;font-weight:700;font-family:-apple-system,sans-serif;z-index:99999;pointer-events:none;transition:opacity 0.25s ease;';
+                el.style.cssText = 'position:fixed;bottom:16px;right:16px;background:rgba(255,255,255,0.96);color:#0284c7;border:1px solid rgba(14,165,233,0.45);box-shadow:0 4px 12px rgba(15,23,42,0.10);padding:5px 12px;border-radius:6px;font-size:11px;font-weight:700;font-family:-apple-system,sans-serif;z-index:99999;pointer-events:none;transition:opacity 0.25s ease;';
                 document.body.appendChild(el);
             }
             el.textContent = 'OPACITY: \(pct)%';
@@ -1050,10 +1058,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         hudPanel.isInteractive.toggle()
         hudPanel.ignoresMouseEvents = !hudPanel.isInteractive
         if hudPanel.isInteractive {
-            hudPanel.contentView?.layer?.borderColor = NSColor.white.cgColor
+            hudPanel.contentView?.layer?.borderColor = NSColor(red: 0.06, green: 0.09, blue: 0.16, alpha: 0.90).cgColor
             hudPanel.contentView?.layer?.borderWidth = 2.5
         } else {
-            hudPanel.contentView?.layer?.borderColor = NSColor(red: 0.22, green: 0.74, blue: 0.97, alpha: 0.85).cgColor
+            hudPanel.contentView?.layer?.borderColor = NSColor(red: 0.01, green: 0.52, blue: 0.78, alpha: 0.85).cgColor
             hudPanel.contentView?.layer?.borderWidth = 2.0
         }
         print("🖱️ SpatialVision Interactivity: \(hudPanel.isInteractive ? "ON" : "OFF (Click-Through)")")
@@ -1158,7 +1166,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         solveCount = 0
         hudPanel.isInteractive = false
         hudPanel.ignoresMouseEvents = true
-        hudPanel.contentView?.layer?.borderColor = NSColor(red: 0.22, green: 0.74, blue: 0.97, alpha: 0.85).cgColor
+        hudPanel.contentView?.layer?.borderColor = NSColor(red: 0.01, green: 0.52, blue: 0.78, alpha: 0.85).cgColor
         hudPanel.contentView?.layer?.borderWidth = 2.0
         hudWebView.loadHTMLString(HUDRenderer.readyHTML(pages: 0, chars: 0), baseURL: nil)
         hudPanel.alphaValue = currentOpacity
