@@ -58,42 +58,19 @@ The architecture bridges low-level macOS system APIs (`ScreenCaptureKit`, `Carbo
 * **Streamlined Control Hotkeys:**
   - `Option + S`: Start Session Recording (Listening & Watching, vivid Amber/Red border, caches baseline screen OCR)
   - `Option + Return`: Stop Session & Solve (Runs Whisper ANE + final screen OCR in parallel, submits prompt; direct single-shot OCR if idle)
-  - `Option + O`: Clean Quit Application (`exit(0)`)
-  - `Option + Z`: Stealth HUD Visibility Toggle (Alpha 0.0 <-> 1.0)
-  - `Option + I`: Interactive Click-Through Toggle (Click-through pass-through <-> Scrollable HUD)
-  - `Option + R`: Silent DOM & Memory Reset (Purges session buffers & resets chat)
-  - *Full Dead-Key Suppression:* Absorbs all other `Option + Key` combinations at the OS level to prevent accidental character leaks (`®`, `´`, `π`, `å`, `œ`, `≈`) into website while preserving `Option + Left/Right/Up/Down` for native cursor navigation.
-
-### 9. Unified Full-Desktop Vision Engine & Zero-Focus Navigation
-* **Unified Full-Screen OCR (`SpatialVision.swift`):** Eliminates rigid split-pane boundary heuristics (`midX <= 0.52`). Captures full Retina displays, sorts candidate lines strictly top-to-bottom (`$0.box.midY > $1.box.midY`), and deduplicates scrolling frames to support any browser layout or side/bottom console drawer.
-* **Zero-Focus Remote HUD Navigation:** To prevent `window.onblur` focus-theft flags on websites:
-  - **Remote JS Scrolling:** `Option + Down` (+350px) / `Option + Up` (-350px) injects DOM smooth scrolling into `WKWebView` without window activation.
-  - **In-Place Window Scaling:** `Option + ]` (1.10x) / `Option + [` (0.90x) anchored to top/right margins using AppKit `setFrame` without stealing key focus.
-  - **Stealth Opacity Controls:** `Option + =` (+0.10) / `Option + -` (-0.10) dynamically scales alpha between 20% stealth and 100% full clarity. `Option + Z` toggles visibility instantly.
-  - **Opt-In Interactivity:** `Option + I` toggles manual mouse click-through (`ignoresMouseEvents = true` by default so browser clicks pass through unimpeded).
-  - **Autonomic Biometric Typer:** Types solutions at 20 WPM Gaussian IKI with 4s hesitation, intentional typos, false starts, and safe retro-jumps.
-* **SpatialVision Hotkey Map:**
-  - `Option + S`: Solve & Autonomously Type solution (Zero focus)
-  - `Option + T`: Full-Screen OCR & Diagnose Test Console Drawer (Zero focus)
-  - `Option + Z`: Instant Stealth Visibility Toggle (`0.0` $\leftrightarrow$ `currentOpacity`)
-  - `Option + -`: Decrease Window Opacity (-0.10 down to 20%)
-  - `Option + =`: Increase Window Opacity (+0.10 up to 100%)
-  - `Option + [`: Shrink Diagnostic HUD Window (0.90x)
-  - `Option + ]`: Expand Diagnostic HUD Window (1.10x)
-  - `Option + Down`: Remote Scroll Diagnostic Content Down 350px
-  - `Option + Up`: Remote Scroll Diagnostic Content Up 350px
-  - `Option + I`: Toggle Mouse Interactivity (Click & Select)
-  - `Option + R`: Reset Session, Buffers & State to IDLE
-  - `Option + X`: Panic Abort (<15ms instant typing halt)
-  - `Option + Q`: Clean Quit Application
-  - *Dead-Key Suppression:* Absorbs unassigned Option chords while preserving native text navigation (`Option + Left/Right Arrow`).
+  - `Option + Q`: Clean Quit Application (`exit(0)`)
+  - `Option + Z`: Stealth HUD Visibility Toggle (Alpha 0.0 <-> current opacity)
+  - `Option + -` / `=`: Adjust HUD Opacity in 20% steps (20%–100%)
+  - `Option + [` / `]`: Scale HUD Window (`0.90x` / `1.10x`)
+  - `Option + Down` / `Up`: Remote Scroll Down / Up inside HUD
+  - `Option + R`: Silent Session & Memory Reset (Purges audio, stitched pages & history)
+  - *Full Dead-Key Suppression:* Absorbs all other `Option + Key` combinations at the OS level to prevent accidental character leaks (`®`, `´`, `π`, `å`, `œ`, `≈`) into websites while preserving native cursor navigation.
 
 ---
 
 ## Architecture Modules
 
-* **`SpatialHUD.swift` (Multimodal Ambient Collaboration Engine)**: Real-time system audio streaming, 5s rolling pre-roll buffer, Whisper ANE speech transcription, manual session capture state machine (`Option + S` start, `Option + Return` stop & solve), multi-turn amendment framing (`solveCount`), and 4-mode adaptive cognitive routing (`Option + 1..4`).
-* **`SpatialVision.swift` (On-Device Neural Vision Engine & Autonomous Typer)**: Unified full-desktop Retina display buffer ingestion, top-to-bottom text candidate sorting, scroll stitching heuristics, zero-focus remote HUD navigation, 13-key Carbon dead-key suppression matrix, and biometric human keyboard simulation.
+* **`SpatialHUD.swift` (Unified Multimodal Interview & Assessment Engine)**: Single native daemon combining system audio streaming (10s rolling pre-roll, Whisper ANE transcription), multi-page `Option + S` capture & stitching (up to 4 resized JPEGs + Vision OCR), `Option + Return` SSE streaming via the 7-model Gemini cascade, Manual (`Option + 1 / 2 / 3`) and Smart Auto (`Option + A`) routing, Daylight full right-half zero-focus UI, and clean quit (`Option + Q`). *(Legacy `SpatialVision.swift` has been retired and merged into `SpatialHUD.swift`.)*
 
 
 

@@ -3,7 +3,7 @@
 > **CRITICAL DIRECTIVE FOR ALL AI AGENTS**:
 > This document is the **single source of truth** and **persistent memory** for the CortexGlass codebase.
 > Whenever you (the AI assistant) introduce new capabilities, refactor Swift engines, modify Carbon hotkeys, or update cognitive prompt routing, **you are strictly required to update this file in the same turn**.
-> Before responding to architectural inquiries, cross-verify this document against the physical workspace (`SpatialHUD.swift`, `SpatialVision.swift`, `readme.md`) to ensure zero hallucinations.
+> Before responding to architectural inquiries, cross-verify this document against the physical workspace (`SpatialHUD.swift`, `readme.md`) to ensure zero hallucinations.
 
 ---
 
@@ -60,8 +60,7 @@ It establishes an air-gapped bridge between low-level macOS system frameworks (`
 | Component | Path | Language / Runtime | Execution Mode | Core Responsibilities |
 | :--- | :--- | :--- | :--- | :--- |
 | **Multimodal Ambient Engine** | `SpatialHUD.swift` | Swift 5.10+ / Cocoa / WebKit | Native Mach-O Daemon | Single Smart Auto Mode (`classifyTurnLocally` 0ms deterministic router + `[MODE: CODING\|DESIGN\|GENERAL]` tagged `.auto` fallback, zero extra API calls), direct Gemini REST API client with SSE streaming (`gemini-3-flash-preview` default with `thinkingLevel: LOW`, `5.0s` per-model timeout, `temperature` omitted on Gemini 3+/4, and 7-model failover cascade `gemini-3-flash-preview` -> `gemini-3.1-flash-lite` -> `gemini-3.5-flash-lite` -> `gemini-4-hydrogen` -> `gemini-helium` -> `gemini-3.6-flash` -> `gemini-3.8-flash`), `systemInstruction` separation, SSE `thought` part filtering, bounded per-mode multi-turn `conversationHistory` (5 pairs / 10 turns per resolved mode), multimodal downscaled JPEG screenshot (`inlineData`) + layout-sorted/split-pane-aware Vision OCR, interviewer-only system audio with 10s rolling pre-roll buffer, manual session capture (Opt+S start, Opt+Return stop & solve) without stale `questionBuffer` replay, Whisper ANE transcription, selective ContextVault injection, live progressive card streaming with dynamic in-place headers, Python syntax highlighting, ASCII + HTML `STEP-BY-STEP FLOW` split, suppressed Opt+1..4 keys, zero-focus remote scrolling (Opt+Down/Up), in-place scaling (Opt+[/]), and clean quit (Opt+O). |
-| **On-Device Vision Engine & Diagnostic HUD** | `SpatialVision.swift` | Swift 5.10+ / Vision / ScreenCaptureKit / AppKit | Native Mach-O Daemon | Unified full-desktop OCR (top-to-bottom candidate sorting, scroll stitching), zero-focus remote HUD navigation (JS-injected scrolling, in-place scaling, opacity adjustment), opt-in mouse interactivity (`Option + I`), 13-key Carbon suppression matrix, BiometricTyper human simulation, and Gemini REST diagnostic failover. |
-| **Stealth Compositor HUD** | Embedded in `SpatialHUD.swift` & `SpatialVision.swift` | AppKit / CoreGraphics | GPU Layer | Floating headless `NSPanel` with `sharingType = .none`; transparent to Zoom, Google Meet, Teams, and browser `getDisplayMedia`. |
+| **Stealth Compositor HUD** | Embedded in `SpatialHUD.swift` | AppKit / CoreGraphics | GPU Layer | Floating headless `NSPanel` with `sharingType = .none`; transparent to Zoom, Google Meet, Teams, and browser `getDisplayMedia`. |
 | **Kernel Event Interceptor** | Carbon APIs (`HIToolbox`) | C / Swift Bridge | OS Event Broker | Global hotkey interception at the kernel layer with active suppression of stray dead-key symbol leaks while preserving native cursor word jumping. |
 | **Domain Telemetry Store** | `ContextVault.txt` (or embedded) | Text / Markdown | In-Memory | Grounded production metrics and domain retrospectives for technical interview recitation. |
 
@@ -84,31 +83,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 | **Option + 4** | Suppressed | Actively swallowed via Carbon suppression matrix (`id: 9999`) so accidental taps never leak `¢` into editors. |
 | **Option + Z** | Stealth HUD Visibility Toggle | Instantly toggles the headless HUD between fully visible (at current opacity) and 100% alpha-transparent. |
 | **Option + R** | Reset Session & Buffers | Clears problem state, resets solve count to 0, flushes audio/OCR caches, restores HUD to READY state. |
-| **Option + Q** | Clean Quit Application | Cleanly stops capture, unlocks `/tmp/com.swikar.spatialhud.lock`, and terminates (`exit(0)`). *(Note: shares `Option + Q` with `SpatialVision.swift` — avoid running both daemons simultaneously; `Option + O` stays suppressed.)* |
+| **Option + Q** | Clean Quit Application | Cleanly stops capture, unlocks `/tmp/com.swikar.spatialhud.lock`, and terminates (`exit(0)`). *(`Option + O` stays suppressed.)* |
 | **Mouse Drag** | Window Move | Click and drag anywhere along the top header bar (top 85px) to move HUD across the screen with Zero Focus Theft. |
 | **Mouse Resize** | Window Resize | Drag any window edge or corner to resize with Zero Focus Theft. |
 | **Trackpad** | Content Scroll | Two-finger smooth scrolling with Zero Focus Theft. |
 | **Option + [ / ]** | Scale HUD (0.90x / 1.10x) | Keyboard in-place scale down/up anchored within visible screen bounds. |
-
-### SpatialVision Assessment HUD Hotkeys (Answer-Only, 2-Key `Opt+S` / `Opt+Return` Flow)
-
-| Hotkey | Purpose | Focus Impact on Browser | Behavior |
-| :--- | :--- | :--- | :--- |
-| **`Option + S`** | Capture & Stitch Page | **Zero** | Appends current screen OCR + downscaled JPEG (up to 4 pages, keeping page 1 + latest 3). Tap repeatedly while scrolling long prompts or after running failing tests; keeps an already-displayed solution visible on follow-ups. |
-| **`Option + Return`** | Solve / Auto-Fix | **Zero** | Submits stitched pages + current screen (+ previous solution on follow-ups) to Gemini 7-model cascade. Auto-routes via `[MODE: SOLVE]` or `[MODE: FIX]` to render either (*Approach*, syntax-highlighted *Solution*, *Complexity*) or (*Bug Diagnosis*, *Corrected Code*, *Edge Cases & Complexity*). |
-| **`Option + Z`** | Stealth Visibility Toggle | **Zero** | In-place visual toggle (`0.0` $\leftrightarrow$ `currentOpacity`); never steals focus. |
-| **`Option + -`** | Decrease Opacity (-0.20) | **Zero** | Lowers HUD opacity in-place in 20% steps down to 20%. |
-| **`Option + =`** | Increase Opacity (+0.20) | **Zero** | Increases HUD opacity in-place in 20% steps up to 100%. |
-| **`Option + [`** | Shrink HUD (0.90x) | **Zero** | In-place scale down anchored right (`min 360x380px`). |
-| **`Option + ]`** | Expand HUD (1.10x) | **Zero** | In-place scale up up to `85% W × 100% H`. |
-| **`Option + Down`** | Remote Scroll Down (+350px) | **Zero** | Smooth JS scroll inside HUD without leaving browser. |
-| **`Option + Up`** | Remote Scroll Up (-350px) | **Zero** | Smooth JS scroll inside HUD without leaving browser. |
-| **`Mouse Drag / Resize`** | Move or Resize HUD | **Zero** (`canBecomeKey = false`) | Drag top header bar (`70px`) to move or drag edges/corners to resize with zero browser blur. |
-| **`Option + R`** | Reset for Next Question | **Zero** | Cancels active request, clears stitched pages/JPEGs, `lastGeneratedCode`, and `solveCount`, restores READY card for Q2/Q3. |
-| **`Option + X`** | Cancel & Hide | **Zero** | Cancels active Gemini request and hides HUD (keeps stitched pages if any). |
-| **`Option + Q`** | Clean Quit | **Zero** | Unlocks `/tmp/com.swikar.spatialvision.lock` and exits (`exit(0)`). |
-
-*(Note: `Option + C`, `Option + T`, and `Option + I` are removed and actively swallowed by Carbon to prevent stray `ç`/`†`/`ˆ` leaks.)*
 
 ---
 
@@ -376,6 +355,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Decision**: Upgraded `GeminiRESTEngine.streamCompletion` in `SpatialHUD.swift` from single `imageData: Data?` to `imageDatas: [Data]` (up to 4 resized JPEGs per turn, keeping page 1 + latest 3). Added `mergeCapturedOCR` / `appendCapturedSnapshot` so pressing **`Opt + S`** again while already recording stitches additional scrolled pages (non-flushing OCR + deduped JPEG) **without wiping audio**, displaying the live page count inside `renderRecordingHUD()`. Updated `Opt + 2` / `[MODE: CODING]` (and `extractModeAndStripTag` fallback) to default to **Python 3** and switch to **Java** only when `"Java"` is explicitly typed/selected on screen or requested aloud.
 * **Engineering Rationale**: Consolidates live spoken interviews and solo multi-page HackerRank assessments into one app (`SpatialHUD.app`) with SSE streaming speed, one TCC permission, zero pill clutter, and zero `Opt + Q` collision. Because `SpatialHUD` captures **system audio only** (not the MacBook microphone), silent solo assessments naturally transcribe empty and solve purely from stitched OCR + JPEGs.
 
+### ADR-045: Complete Removal & Retirement of `SpatialVision`
+* **Status**: Accepted & Implemented
+* **Decision**: Deleted `SpatialVision.swift`, the compiled `SpatialVision` binary, and `/Applications/SpatialVision.app`, and stripped live `SpatialVision` entries from `.gitignore`, `readme.md`, and `AGENTS.md` (component map, hotkey table, and build commands). Left `SpatialHUD.swift` source untouched (keeping only its single benign comment mentioning `Opt + Q`) so the deployed `/Applications/SpatialHUD.app` binary remains exact without rebuilding.
+* **Engineering Rationale**: With multi-page `Opt + S` capture and solo assessment support now consolidated inside `SpatialHUD`, maintaining or leaving a second duplicate daemon creates needless clutter and risk of launching the wrong app (`Option + Q` collision).
+
 ---
 
 ## 5. Build & Compilation Commands & Non-IDE Launching
@@ -389,6 +373,4 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
   - **Finder**: Open `/Applications/SpatialHUD.app`.
 * **Stop Application Without Antigravity IDE**:
   - Press **`Option + Q`** directly from keyboard.
-* **Compile On-Device Neural Vision Engine**:
-  `swiftc -O SpatialVision.swift -o SpatialVision`
 
