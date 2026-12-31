@@ -70,7 +70,7 @@ The architecture bridges low-level macOS system APIs (`ScreenCaptureKit`, `Carbo
 
 ## Architecture Modules
 
-* **`SpatialHUD.swift` (Unified Multimodal Interview & Assessment Engine)**: Single native daemon combining system audio streaming (10s rolling pre-roll, Whisper ANE transcription), multi-page `Option + S` capture & stitching (up to 4 resized JPEGs + Vision OCR), `Option + Return` SSE streaming via the 7-model Gemini cascade, Manual (`Option + 1 / 2 / 3`) and Smart Auto (`Option + A`) routing, Daylight full right-half zero-focus UI, and clean quit (`Option + Q`). *(Legacy `SpatialVision.swift` has been retired and merged into `SpatialHUD.swift`.)*
+* **`SpatialHUD.swift` (Unified Multimodal Interview & Assessment Engine)**: Single native daemon combining system audio streaming (10s rolling pre-roll, Whisper ANE transcription), multi-page `Option + S` capture & stitching (up to 4 resized JPEGs + Vision OCR), `Option + Return` SSE streaming via the 7-model Gemini cascade, explicit Manual Mode switching (`Option + 1 / 2 / 3`; `Option + A` removed and suppressed), Daylight full right-half zero-focus UI, and clean quit (`Option + Q`). *(Legacy `SpatialVision.swift` has been retired and merged into `SpatialHUD.swift`.)*
 
 
 

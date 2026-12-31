@@ -380,14 +380,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
     var conversationHistory: [(mode: Mode, turn: ConversationTurn)] = []
     let maxHistoryTurnsPerMode = 10 // 5 user/model pairs per mode
 
-    // Single Smart Auto Mode (routes locally with 0 extra API calls, falls back to tagged AUTO prompt)
+    // Explicit Manual Modes (Opt + 1 / 2 / 3)
     enum Mode {
-        case auto, coding, systemDesign, behavioralProjects
+        case coding, systemDesign, behavioralProjects
 
         var color: CGColor {
             let d = AppDelegate.isDaylightTheme()
             switch self {
-            case .auto:               return (d ? NSColor(red: 0.05, green: 0.58, blue: 0.53, alpha: 0.90) : NSColor(red: 0.18, green: 0.83, blue: 0.75, alpha: 0.95)).cgColor
             case .coding:             return (d ? NSColor(red: 0.05, green: 0.55, blue: 0.90, alpha: 0.90) : NSColor(red: 0.22, green: 0.74, blue: 0.97, alpha: 0.95)).cgColor
             case .systemDesign:       return (d ? NSColor(red: 0.50, green: 0.25, blue: 0.85, alpha: 0.90) : NSColor(red: 0.65, green: 0.33, blue: 0.97, alpha: 0.95)).cgColor
             case .behavioralProjects: return (d ? NSColor(red: 0.88, green: 0.20, blue: 0.35, alpha: 0.90) : NSColor(red: 0.96, green: 0.25, blue: 0.37, alpha: 0.95)).cgColor
@@ -396,7 +395,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
 
         var label: String {
             switch self {
-            case .auto: return "Smart Auto (Coding / System Design / Behavioral & Concepts)"
             case .coding: return "Coding / DSA"
             case .systemDesign: return "System Design (ASCII & Scaled Architecture)"
             case .behavioralProjects: return "Behavioral, Projects & Concepts"
@@ -405,7 +403,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
 
         var tag: String {
             switch self {
-            case .auto: return "AUTO"
             case .coding: return "CODING / DSA"
             case .systemDesign: return "SYSTEM DESIGN"
             case .behavioralProjects: return "BEHAVIORAL & PROJECTS"
@@ -415,7 +412,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         var cssRGB: String {
             let d = AppDelegate.isDaylightTheme()
             switch self {
-            case .auto:               return d ? "13, 148, 136" : "45, 212, 191"
             case .coding:             return d ? "2, 132, 199" : "56, 189, 248"
             case .systemDesign:       return d ? "124, 58, 237" : "192, 132, 252"
             case .behavioralProjects: return d ? "225, 29, 72" : "251, 113, 133"
@@ -423,32 +419,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         }
     }
 
-    var autoModeEnabled: Bool = false
     var currentMode: Mode = .behavioralProjects
-    var lastResolvedMode: Mode? = nil
-
-    func toggleAutoMode() {
-        autoModeEnabled.toggle()
-        if autoModeEnabled {
-            currentMode = .auto
-            print("🧭 Switched to SINGLE AUTO MODE")
-        } else {
-            currentMode = lastResolvedMode ?? .behavioralProjects
-            print("🔀 Switched to MANUAL MODE (\(currentMode.label)) — Opt+1/2/3 active")
-        }
-        updateBorder()
-        if !isSolving && !isSessionRecording {
-            renderIdleHUD()
-        } else if isSessionRecording && !isSolving {
-            renderRecordingHUD()
-        }
-    }
 
     func switchMode(_ mode: Mode) {
-        guard !autoModeEnabled else {
-            // Ignored while Auto Mode is ON so accidental taps never switch unexpectedly
-            return
-        }
         currentMode = mode
         print("🔀 Mode Switched: \(mode.label)")
         updateBorder()
@@ -575,7 +548,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         isSolving = false
         solveStartTime = nil
         solveCount = 0
-        lastResolvedMode = nil
         streamingBuffer = ""
         isAwaitingStreamDOM = false
         pendingFinalRender = nil
@@ -939,8 +911,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
     // ========================================================================
     func cardMeta(for mode: Mode) -> (card1: String, card2: String, card3: String, copyLabel: String, codeSubBadge: String) {
         switch mode {
-        case .auto:
-            return ("🗣️ Opening / Thought Out Loud", "⚡ Code / Architecture / Core Points", "📈 Complexity / Trade-offs / Outcome", "Copy", "auto")
         case .coding:
             return ("🗣️ Thought Out Loud", "💻 Python Implementation", "⏱️ TIME & SPACE COMPLEXITY", "Copy Code", "solution.py")
         case .systemDesign:
@@ -948,121 +918,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         case .behavioralProjects:
             return ("🗣️ Opening Answer / Context", "⚡ Key Actions / Core Points", "📈 Outcome / Practical Takeaway", "Copy Notes", "snippet.txt")
         }
-    }
-
-    // Two-Layer Smart Router (0 ms, 0 extra API calls):
-    // Returns a definitive mode when signals are unambiguous so Coding/Design NEVER get ContextVault bleed
-    // or wrong formatting. Returns nil on subtle/ambiguous inputs to invoke the tagged AUTO prompt.
-    func classifyTurnLocally(spoken: String, ocr: String) -> Mode? {
-        let s = spoken.lowercased()
-        let oRaw = ocr.lowercased()
-        // Strip idle HackerRank CodePair starter boilerplate so it never hijacks a spoken System Design question
-        let oFiltered = oRaw
-            .components(separatedBy: "\n")
-            .filter { !$0.contains("addnumbers") && !$0.contains("print(\"the sum is\"") }
-            .joined(separator: "\n")
-
-        let explicitCodeAsk = [
-            "write a function", "write code", "write python", "implement ", "leetcode",
-            "bug in", "fix the bug", "fix this bug", "fix this code", "failing test",
-            "optimize this function", "optimize this code", "time complexity", "space complexity",
-            "big o", "given an array", "given a string", "given a list", "linked list",
-            "binary tree", "hash map", "dynamic programming", "sliding window", "two pointer",
-            "top k", "in python"
-        ]
-        let hasExplicitCodeAsk = explicitCodeAsk.contains { s.contains($0) }
-
-        // Check 1: Explicit spoken System Design ALWAYS wins over idle boilerplate on CodePair
-        let designPhrases = [
-            "system design", "design a ", "design an ", "design the ",
-            "how would you design", "how do you design", "architect a ", "architecture for",
-            "rate limiter", "url shortener", "curbside pickup", "bopis", "order tracking",
-            "inventory system", "notification system", "news feed", "chat system",
-            "ticketmaster", "payment system", "draw a diagram", "high-level design",
-            "high level design", "distributed system"
-        ]
-        if !hasExplicitCodeAsk && designPhrases.contains(where: { s.contains($0) }) {
-            return .systemDesign
-        }
-
-        // Check 2: Strong Coding signals (spoken OR real non-boilerplate code/errors OR DSA prompt prose in a Google Doc)
-        let codeOcrSignals = [
-            "traceback", "assertionerror", "syntaxerror", "typeerror", "keyerror", "indexerror",
-            "pytest", "unittest", "assert ", "list[", "dict[", "optional[", "solution.py",
-            "leetcode", "def __init__", "run code"
-        ]
-        let dsaProseOcrSignals = [
-            "given an array", "given a string", "given a list", "given a matrix",
-            "return the indices", "return the length", "return the minimum", "return the maximum",
-            "longest substring", "shortest path", "subarray", "palindrome", "anagram",
-            "linked list", "binary tree", "write a function", "implement a ", "time complexity"
-        ]
-        let hasRealPyCode = (oFiltered.contains("def ") && (oFiltered.contains("return") || oFiltered.contains("for ") || oFiltered.contains("if ")))
-            || (oFiltered.contains("class ") && oFiltered.contains("def "))
-        let hasCodeOcr = hasRealPyCode
-            || codeOcrSignals.contains(where: { oFiltered.contains($0) })
-            || dsaProseOcrSignals.contains(where: { oFiltered.contains($0) })
-        let designInOcr = oFiltered.contains("system design") || oFiltered.contains("design a ") || oFiltered.contains("architecture")
-        if hasExplicitCodeAsk || (hasCodeOcr && !designInOcr) {
-            return .coding
-        }
-
-        // Check 3: Strong Behavioral / Past Project / Verbal Concept signals
-        let generalPhrases = [
-            "tell me about a time", "describe a time", "give me an example",
-            "conflict", "disagree", "disagreement", "mistake", "failure", "failed project",
-            "proud of", "past project", "most impactful", "walk me through your",
-            "tell me about yourself", "why do you want", "where do you see yourself",
-            "difference between", "what is the difference", "mutex", "semaphore",
-            "cap theorem", "pacelc", "acid", "explain ", "how does ", "critical feedback",
-            "mentored", "multiple priorities", "changing requirements"
-        ]
-        if generalPhrases.contains(where: { s.contains($0) }) {
-            return .behavioralProjects
-        }
-
-        // Check 4: Multi-turn follow-up continuity inside the active topic (unless clearly transitioning or crossing domains)
-        if let prev = lastResolvedMode, !s.isEmpty {
-            let topicTransitionPhrases = [
-                "next question", "move on", "moving on", "new question", "new problem",
-                "another question", "another problem", "different question", "solve this",
-                "try this", "switch gears", "change gears", "google doc", "shared doc",
-                "on the doc", "i pasted", "just pasted", "let's do one"
-            ]
-            if topicTransitionPhrases.contains(where: { s.contains($0) }) {
-                return nil // Fresh topic transition: let AUTO inspect voice + screen without locking to prev
-            }
-            let sysShift = ["kafka", "shard", "load balancer", "redis", "microservice", "replica", "throughput", "traffic"]
-            if prev == .coding && sysShift.contains(where: { s.contains($0) }) {
-                return nil // Let AUTO LLM disambiguate code vs design
-            }
-            return prev
-        }
-
-        return nil
-    }
-
-    func extractAutoModeAndStrip(raw: String) -> (mode: Mode, cleaned: String) {
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let regex = try? NSRegularExpression(pattern: "^(?:\\*{0,2}`?\\[MODE:\\s*(CODING|DESIGN|GENERAL)\\]`?\\*{0,2})\\s*\\n?", options: [.caseInsensitive]) {
-            let range = NSRange(text.startIndex..<text.endIndex, in: text)
-            if let match = regex.firstMatch(in: text, options: [], range: range),
-               let tagRange = Range(match.range(at: 1), in: text),
-               let fullRange = Range(match.range(at: 0), in: text) {
-                let tag = text[tagRange].uppercased()
-                text.removeSubrange(fullRange)
-                text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                switch tag {
-                case "CODING": return (.coding, text)
-                case "DESIGN": return (.systemDesign, text)
-                default:       return (.behavioralProjects, text)
-                }
-            }
-        }
-        // Fallback structural detector if tag was omitted
-        if text.contains("```python") { return (.coding, text) }
-        if text.contains("\nFLOW:\n") { return (.systemDesign, text) }
-        return (.behavioralProjects, text)
     }
 
     func buildSystemInstruction(mode: Mode) -> String {
@@ -1118,37 +973,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
             7. Multi-Step Workflows (hours/days): Durable workflow engine (Temporal / AWS Step Functions) instead of hand-rolled cron/status columns.
             8. Proximity Search (Uber/Yelp): Built-in geo index (PostGIS / Redis Geo / Elasticsearch geo); skip if <1,000 rows.
             """
-        } else if mode == .behavioralProjects || mode == .auto {
+        } else if mode == .behavioralProjects {
             let vault = loadContextVault()
             if !vault.isEmpty {
                 sys += "\n\nGROUND TRUTH CONTEXT (My technical career history, projects, and numbers):\n\(vault)"
             }
-        }
-        if mode == .auto {
-            sys += """
-
-
-            SINGLE AUTO MODE ROUTING (CRITICAL — NEVER MIX FORMATS):
-            Line 1 of your response MUST be EXACTLY one tag:
-            - `[MODE: CODING]` — if the interviewer asks to write/implement/debug/fix/optimize code, solve a DSA problem, analyze a repo snippet, fix a failing test, or give Big-O.
-            - `[MODE: DESIGN]` — if the interviewer asks to design/architect/scale a multi-service system or distributed component (rate limiter, inventory, order tracking, checkout, etc.).
-            - `[MODE: GENERAL]` — if the interviewer asks a behavioral STAR question, past project walkthrough, CS/AI/DB/Java theory, or manager scenario.
-
-            RULES BY TAG:
-            - On `[MODE: CODING]`: Always default to Python 3 (use another language only if explicitly shown or requested on screen/audio); straightforward human-writable code (clear names, simple loops/if-else, brief `#` comments, no clever one-liners/nested comprehensions/obscure tricks), optimal/minimal patch matching screen signatures, check edge cases & hidden Python slicing costs (`s[i:j]` O(M)), IGNORE Ground Truth Context completely, output `### 1. THOUGHT OUT LOUD` (3 bullets), `### 2. PYTHON IMPLEMENTATION` (` ```python `), `### 3. TIME & SPACE COMPLEXITY` (`Time: O(...) | Space: O(...)`).
-            - On `[MODE: DESIGN]`: Pro-level practical design (Kafka with topic/partition key + outbox + DLQ, Postgres, Redis, Elasticsearch/OpenSearch where relevant, realistic 10k-50k RPS scale, no obscure buzzword bait), IGNORE Ground Truth Context unless asked about my past project, output `### 1. SCOPE & ASSUMPTIONS` (start simple baseline + 1-2 explicit "I'll assume ..." statements EXACTLY matching the ASCII diagram, NO open-ended out-of-scope questions, ending with "let me know if you'd like to adjust"), `### 2. STEP-BY-STEP ASCII ARCHITECTURE` (fenced block with diagram `<= 62` chars/line, then 1 blank line, then exact literal line `FLOW:` followed by conversational first-person problem -> solution `- **(N) Two Words:** Since X, I'll add Y so Z doesn't break.` bullets — MAX 2 words per title, NO textbook phrasing like "asynchronous event-driven decoupling"), `### 3. CORE CHOICES & TRADE-OFFS` (5 crisp plain-English bullets with MAX 2 words per bold label, no `&`, `/`, or `+`).
-            - On `[MODE: GENERAL]`: Plain conversational first-person English. Use Ground Truth Context ONLY for behavioral/past-project questions (never fabricate metrics or force HyperRoute into pure theory/another company's scenario). Output `### 1. OPENING ANSWER / CONTEXT` (2-3 sentences), `### 2. KEY ACTIONS / CORE POINTS` (EXACTLY 3 short `- ` bullets), `### 3. OUTCOME / PRACTICAL TAKEAWAY` (2 short sentences).
-
-            CORE SYSTEM DESIGN PATTERNS (use lightly when `[MODE: DESIGN]`):
-            1. Scaling Reads (indexes -> replicas -> Redis + CDN)
-            2. Scaling Writes (shard by access pattern, queue/batch/load-shed bursts)
-            3. Contention (one relational DB conditional update / row lock first)
-            4. Large Blobs (pre-signed S3 + CDN + event notification)
-            5. Long-Running Tasks (Job ID -> queue + workers + DLQ)
-            6. Real-Time Updates (polling -> SSE -> WebSockets + Pub/Sub)
-            7. Multi-Step Workflows (Temporal / Step Functions)
-            8. Proximity Search (PostGIS / Redis Geo / ES geo)
-            """
         }
         return sys
     }
@@ -1212,18 +1041,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         }
 
         switch mode {
-        case .auto:
-            return """
-            \(isFollowUp ? "FOLLOW-UP OR NEW QUESTION (AUTO-DETECT)." : "AUTO-DETECT QUESTION TYPE (CODING / DESIGN / GENERAL).")
-            INTERVIEWER AUDIO:
-            \(spokenBlock)
-
-            CURRENT SCREEN / OCR:
-            \(screenBlock)\(visionNote)
-
-            Choose `[MODE: CODING]`, `[MODE: DESIGN]`, or `[MODE: GENERAL]` carefully and put that exact tag alone on line 1, followed immediately by `### 1.`, `### 2.`, and `### 3.` matching the chosen tag's exact format.
-            NEVER return System Design for a coding/function/bug-fix task, and NEVER return Python code for a behavioral/design/concept question.
-            """
         case .coding:
             return ""
         case .systemDesign:
@@ -1541,19 +1358,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
                 return
             }
 
-            // Auto Mode: two-layer router (local deterministic check first, else .auto prompt)
-            // Manual Mode (Opt+A toggled OFF): strictly obey the user's Opt+1/2/3 selection
-            let routedMode: Mode
-            if self.autoModeEnabled {
-                routedMode = self.classifyTurnLocally(spoken: spoken, ocr: screenContext) ?? .auto
-            } else {
-                routedMode = self.currentMode
-            }
-            let historyMode = (routedMode == .auto) ? (self.lastResolvedMode ?? .behavioralProjects) : routedMode
-            let priorHistory = self.modeHistory(for: historyMode)
-            let priorTurnCount = self.modeSolveCount(for: historyMode)
-            let isFollowUp = (routedMode != .auto) && (priorTurnCount > 0)
-            print("🧭 Router (\(self.autoModeEnabled ? "AUTO" : "MANUAL")) -> \(routedMode.tag) (history pool: \(historyMode.tag), prior turns: \(priorTurnCount))")
+            // Strictly follow the user's explicit Opt+1/2/3 selection
+            let routedMode = self.currentMode
+            let priorHistory = self.modeHistory(for: routedMode)
+            let priorTurnCount = self.modeSolveCount(for: routedMode)
+            let isFollowUp = priorTurnCount > 0
+            print("🧭 Mode: \(routedMode.tag) (prior turns: \(priorTurnCount))")
 
             let systemInstruction = self.buildSystemInstruction(mode: routedMode)
             let userPrompt = self.buildUserPrompt(
@@ -1592,17 +1402,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
                     }
                 },
                 onComplete: { fullText, ttft, totalDuration, modelName in
-                    let resolvedMode: Mode
-                    let cleanedText: String
-                    if routedMode == .auto {
-                        let parsed = self.extractAutoModeAndStrip(raw: fullText)
-                        resolvedMode = parsed.mode
-                        cleanedText = parsed.cleaned
-                    } else {
-                        resolvedMode = routedMode
-                        cleanedText = fullText
-                    }
-                    self.lastResolvedMode = resolvedMode
+                    let resolvedMode = routedMode
+                    let cleanedText = fullText
                     let turnCountAfter = self.modeSolveCount(for: resolvedMode)
                     self.appendConversationPair(mode: resolvedMode, userText: historyUserSummary, modelText: cleanedText)
                     self.solveCount = self.modeSolveCount(for: resolvedMode)
@@ -1614,7 +1415,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
                             mode: resolvedMode,
                             rawText: cleanedText,
                             modelName: modelName,
-                            roundLabel: (turnCountAfter > 0) ? "Follow-Up #\(turnCountAfter)" : "Detected"
+                            roundLabel: (turnCountAfter > 0) ? "Follow-Up #\(turnCountAfter)" : "Initial Problem"
                         )
                     }
                     if self.isAwaitingStreamDOM {
@@ -2078,57 +1879,29 @@ struct PythonSyntaxHighlighter {
         let syncBtnLabel = isSyncingModels ? "⏳ Checking..." : "⟳ Update Models"
         let syncDisabledAttr = isSyncingModels ? " disabled style=\"opacity:0.65;padding:4px 12px;font-size:10.5px;\"" : " style=\"padding:4px 12px;font-size:10.5px;border-color:rgba(14,165,233,0.45);color:var(--accent);\""
 
-        let modeSectionHtml: String
-        let footerRightHtml: String
-        if autoModeEnabled {
-            modeSectionHtml = """
-            <div class="card" style="margin-bottom: 12px; padding: 14px 16px;">
-                <div class="card-label label-speech"><span>SINGLE AUTO MODE (OPT + A)</span><span class="hk">Opt + A</span></div>
-                <div style="font-size: 12px; color: var(--text); line-height: 1.55; margin-bottom: 10px;">
-                    Automatically detects <strong>Coding / Python 3</strong> (new, bug-fix, optimize), <strong>System Design</strong> (Kafka + ASCII + Flow), or <strong>Behavioral, Projects & Concepts</strong> from voice + screen.
+        let modeSectionHtml = """
+        <div class="card" style="margin-bottom: 12px; padding: 14px 16px;">
+            <div class="card-label label-speech"><span>MODES (OPT + 1 / 2 / 3)</span></div>
+            <div style="display: flex; flex-direction: column; gap: 8px; font-size: 12px; margin-bottom: 10px;">
+                <div style="display: flex; align-items: baseline; gap: 8px;">
+                    <span class="hk" style="min-width: 66px; text-align: center;">Opt + 1</span>
+                    <div><strong style="color: var(--accent);">Behavioral, Projects & Concepts</strong> — STAR, past project, or theory</div>
                 </div>
-                <div style="display: flex; flex-direction: column; gap: 6px; font-size: 12px;">
-                    <div style="display: flex; align-items: baseline; gap: 8px;">
-                        <span class="hk" style="min-width: 90px; text-align: center;">Opt + S</span>
-                        <div><strong>Start Listening:</strong> Captures interviewer audio (10s pre-roll)</div>
-                    </div>
-                    <div style="display: flex; align-items: baseline; gap: 8px;">
-                        <span class="hk" style="min-width: 90px; text-align: center;">Opt + Return</span>
-                        <div><strong>Stop & Solve:</strong> Auto-routes & streams the right format</div>
-                    </div>
-                    <div style="display: flex; align-items: baseline; gap: 8px;">
-                        <span class="hk" style="min-width: 90px; text-align: center;">Opt + A</span>
-                        <div><strong>Switch Auto ↔ Manual:</strong> Toggles <code>Opt + 1/2/3</code> mode buttons</div>
-                    </div>
+                <div style="display: flex; align-items: baseline; gap: 8px;">
+                    <span class="hk" style="min-width: 66px; text-align: center;">Opt + 2</span>
+                    <div><strong style="color: var(--accent);">Coding / DSA</strong> — Python 3 (new, bug-fix, optimize) + Big-O</div>
+                </div>
+                <div style="display: flex; align-items: baseline; gap: 8px;">
+                    <span class="hk" style="min-width: 66px; text-align: center;">Opt + 3</span>
+                    <div><strong style="color: var(--accent);">System Design</strong> — Kafka + ASCII + Flow + 5 trade-offs</div>
                 </div>
             </div>
-            """
-            footerRightHtml = "<span class=\"hk\">Opt + A</span> Manual • <span class=\"hk\">Opt + S</span> Start • <span class=\"hk\">Opt + Return</span> Solve"
-        } else {
-            modeSectionHtml = """
-            <div class="card" style="margin-bottom: 12px; padding: 14px 16px;">
-                <div class="card-label label-speech"><span>MANUAL MODES (OPT + 1 / 2 / 3)</span><span class="hk">Opt + A</span></div>
-                <div style="display: flex; flex-direction: column; gap: 8px; font-size: 12px; margin-bottom: 10px;">
-                    <div style="display: flex; align-items: baseline; gap: 8px;">
-                        <span class="hk" style="min-width: 66px; text-align: center;">Opt + 1</span>
-                        <div><strong style="color: var(--accent);">Behavioral, Projects & Concepts</strong> — STAR, past project, or theory</div>
-                    </div>
-                    <div style="display: flex; align-items: baseline; gap: 8px;">
-                        <span class="hk" style="min-width: 66px; text-align: center;">Opt + 2</span>
-                        <div><strong style="color: var(--accent);">Coding / DSA</strong> — Python 3 (new, bug-fix, optimize) + Big-O</div>
-                    </div>
-                    <div style="display: flex; align-items: baseline; gap: 8px;">
-                        <span class="hk" style="min-width: 66px; text-align: center;">Opt + 3</span>
-                        <div><strong style="color: var(--accent);">System Design</strong> — Kafka + ASCII + Flow + 5 trade-offs</div>
-                    </div>
-                </div>
-                <div style="font-size: 11.5px; color: var(--text-muted);">
-                    Press <span class="hk">Opt + S</span> → <span class="hk">Opt + Return</span> to solve, or <span class="hk">Opt + A</span> to switch to Auto Mode.
-                </div>
+            <div style="font-size: 11.5px; color: var(--text-muted);">
+                Press <span class="hk">Opt + S</span> → <span class="hk">Opt + Return</span> to capture and solve.
             </div>
-            """
-            footerRightHtml = "<span class=\"hk\">Opt + A</span> Auto • <span class=\"hk\">Opt + 1..3</span> Modes • <span class=\"hk\">Opt + S</span> Record"
-        }
+        </div>
+        """
+        let footerRightHtml = "<span class=\"hk\">Opt + 1..3</span> Modes • <span class=\"hk\">Opt + S</span> Record • <span class=\"hk\">Opt + Return</span> Solve"
 
         let body = """
         <div class="card" style="text-align: center; padding: 18px 16px 14px; margin-bottom: 12px;">
@@ -2187,57 +1960,37 @@ struct PythonSyntaxHighlighter {
             ? "Scroll and press <span class=\"hk\">Opt + S</span> again to add another page (up to \(maxCapturedPages)), or press <span class=\"hk\">Opt + Return</span> to solve."
             : "Press <span class=\"hk\">Opt + S</span> again while scrolling to stitch multi-page prompts (up to \(maxCapturedPages))."
 
-        let body: String
-        let footerLeft: String
-        if autoModeEnabled {
-            body = """
-            <div class="card" style="padding: 20px 16px; border: 1.5px solid rgba(\(rgb), 0.55); background: rgba(\(rgb), 0.08);">
-                <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 12px;">
-                    <span style="font-size: 24px;">🎙️</span>
-                    <div>
-                        <div style="font-size: 14px; font-weight: 700; color: var(--text);">Listening &amp; Capturing\(pageLabel)</div>
-                        <div style="font-size: 11.5px; color: var(--text-muted);">Smart Auto detects Coding, System Design, or Behavioral / Concepts</div>
-                    </div>
-                </div>
-                <div style="font-size: 11.5px; color: var(--text); background: var(--card); border: 1px solid var(--border); padding: 8px 12px; border-radius: 6px;">
-                    \(pageTip) Use <span class="hk">Opt + A</span> to switch to Manual <span class="hk">1/2/3</span>.
-                </div>
-            </div>
-            """
-            footerLeft = "10s pre-roll • single auto mode\(pageLabel)"
-        } else {
-            let modeOptions: [(Mode, String, String)] = [
-                (.behavioralProjects, "Opt + 1", "Behavioral / Projects"),
-                (.coding, "Opt + 2", "Coding"),
-                (.systemDesign, "Opt + 3", "System Design")
-            ]
-            let pillsHtml = modeOptions.map { (m, hk, shortLabel) in
-                let isActive = (m == currentMode)
-                let mRgb = m.cssRGB
-                let style = isActive
-                    ? "background: rgba(\(mRgb), 0.18); border: 1.5px solid rgba(\(mRgb), 0.70); color: rgb(\(mRgb)); font-weight: 700;"
-                    : "background: var(--card); border: 1px solid var(--border); color: var(--text-muted); font-weight: 500; opacity: 0.75;"
-                return "<div style=\"padding: 5px 9px; border-radius: 6px; font-size: 11px; \(style)\"><span style=\"opacity: 0.8;\">\(hk)</span> \(shortLabel)</div>"
-            }.joined(separator: "\n")
-            body = """
-            <div class="card" style="padding: 20px 16px; border: 1.5px solid rgba(\(rgb), 0.55); background: rgba(\(rgb), 0.08);">
-                <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 12px;">
-                    <span style="font-size: 24px;">🎙️</span>
-                    <div>
-                        <div style="font-size: 14px; font-weight: 700; color: var(--text);">Listening &amp; Capturing\(pageLabel)</div>
-                        <div style="font-size: 11.5px; color: var(--text-muted);">Manual mode locked: <strong style="color: rgb(\(rgb));">\(currentMode.label)</strong></div>
-                    </div>
-                </div>
-                <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px;">
-                    \(pillsHtml)
-                </div>
-                <div style="font-size: 11.5px; color: var(--text); background: var(--card); border: 1px solid var(--border); padding: 8px 12px; border-radius: 6px;">
-                    \(pageTip) Switch modes with <span class="hk">Opt + 1/2/3</span> (audio &amp; pages stay intact).
+        let modeOptions: [(Mode, String, String)] = [
+            (.behavioralProjects, "Opt + 1", "Behavioral / Projects"),
+            (.coding, "Opt + 2", "Coding"),
+            (.systemDesign, "Opt + 3", "System Design")
+        ]
+        let pillsHtml = modeOptions.map { (m, hk, shortLabel) in
+            let isActive = (m == currentMode)
+            let mRgb = m.cssRGB
+            let style = isActive
+                ? "background: rgba(\(mRgb), 0.18); border: 1.5px solid rgba(\(mRgb), 0.70); color: rgb(\(mRgb)); font-weight: 700;"
+                : "background: var(--card); border: 1px solid var(--border); color: var(--text-muted); font-weight: 500; opacity: 0.75;"
+            return "<div style=\"padding: 5px 9px; border-radius: 6px; font-size: 11px; \(style)\"><span style=\"opacity: 0.8;\">\(hk)</span> \(shortLabel)</div>"
+        }.joined(separator: "\n")
+        let body = """
+        <div class="card" style="padding: 20px 16px; border: 1.5px solid rgba(\(rgb), 0.55); background: rgba(\(rgb), 0.08);">
+            <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 12px;">
+                <span style="font-size: 24px;">🎙️</span>
+                <div>
+                    <div style="font-size: 14px; font-weight: 700; color: var(--text);">Listening &amp; Capturing\(pageLabel)</div>
+                    <div style="font-size: 11.5px; color: var(--text-muted);">Mode locked: <strong style="color: rgb(\(rgb));">\(currentMode.label)</strong></div>
                 </div>
             </div>
-            """
-            footerLeft = "10s pre-roll • manual mode\(pageLabel)"
-        }
+            <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px;">
+                \(pillsHtml)
+            </div>
+            <div style="font-size: 11.5px; color: var(--text); background: var(--card); border: 1px solid var(--border); padding: 8px 12px; border-radius: 6px;">
+                \(pageTip) Switch modes with <span class="hk">Opt + 1/2/3</span> (audio &amp; pages stay intact).
+            </div>
+        </div>
+        """
+        let footerLeft = "10s pre-roll\(pageLabel)"
         renderHUD(
             badge: currentMode.tag,
             badgeStyle: badgeStyle,
@@ -2273,7 +2026,7 @@ struct PythonSyntaxHighlighter {
     }
 
     func renderStreamingHUDHeader(mode: Mode, isFollowUp: Bool, followUpNumber: Int) {
-        let roundLabel = isFollowUp ? "Follow-Up #\(followUpNumber)" : (mode == .auto ? "Auto-Detecting..." : "Initial Problem")
+        let roundLabel = isFollowUp ? "Follow-Up #\(followUpNumber)" : "Initial Problem"
         let meta = cardMeta(for: mode)
         let copyLabelJson = (try? JSONSerialization.data(withJSONObject: [meta.copyLabel])).flatMap { String(data: $0, encoding: .utf8) } ?? "[\"Copy Code\"]"
         let isCodeMode = (mode == .coding || mode == .systemDesign)
@@ -2309,7 +2062,6 @@ struct PythonSyntaxHighlighter {
 
         let isCodingJS = (mode == .coding) ? "true" : "false"
         let isDesignJS = (mode == .systemDesign) ? "true" : "false"
-        let isAutoJS = (mode == .auto) ? "true" : "false"
 
         let scripts = """
         <script>
@@ -2318,7 +2070,6 @@ struct PythonSyntaxHighlighter {
             window.__defaultCopyLabel = \(copyLabelJson)[0];
             window.__isCoding = \(isCodingJS);
             window.__isDesign = \(isDesignJS);
-            window.__isAuto = \(isAutoJS);
 
             function escapeHtmlJS(s) {
                 return s.replace(/&/g, "&amp;")
@@ -2410,17 +2161,7 @@ struct PythonSyntaxHighlighter {
 
             function renderStreamProgress(rawInput) {
                 const nearBottom = (document.body.scrollHeight - window.scrollY - window.innerHeight) < 180;
-                let raw = rawInput;
-                if (window.__isAuto) {
-                    const m = raw.match(/^\\s*\\*{0,2}`?\\[MODE:\\s*(CODING|DESIGN|GENERAL)\\]`?\\*{0,2}\\s*\\n?/i);
-                    if (m) {
-                        const t = m[1].toUpperCase();
-                        window.__isCoding = (t === "CODING");
-                        window.__isDesign = (t === "DESIGN");
-                        raw = raw.slice(m[0].length);
-                    }
-                }
-                const { speech, code, complexity } = parseSectionsJS(raw);
+                const { speech, code, complexity } = parseSectionsJS(rawInput);
                 window.__rawCopyText = code;
 
                 const c1 = document.getElementById("card-1");
@@ -2910,13 +2651,12 @@ struct PythonSyntaxHighlighter {
 
         let opt = UInt32(optionKey)
 
-        // Core Hotkeys (Strictly Single Option Chords - Auto Mode default, Opt+A toggles Manual 1/2/3):
-        // Option + S           : Start Session Recording
+        // Core Hotkeys (Strictly Single Option Chords - Explicit Manual Modes Opt+1/2/3):
+        // Option + S           : Start Session Recording / Stitch Page
         // Option + Return      : Stop Session & Solve
-        // Option + A           : Toggle Single Auto Mode ON/OFF (Manual Opt + 1 / 2 / 3)
-        // Option + 1..3        : Manual modes when Auto is OFF (1=General, 2=Coding, 3=Design); swallowed when ON
-        // Option + 4           : Actively suppressed (prevents ¢ leak)
-        // Option + Q           : Clean Quit Application (Opt + O remains suppressed; note SpatialVision also uses Opt + Q)
+        // Option + 1..3        : Switch modes (1=Behavioral/Projects/Concepts, 2=Coding Python 3, 3=System Design)
+        // Option + A / 4 / O   : Actively suppressed (prevents å / ¢ / ø dead-key leaks)
+        // Option + Q           : Clean Quit Application
         // Option + Z           : Stealth HUD Visibility Toggle
         // Option + I           : Interactive Mouse Toggle
         // Option + R           : Reset Session Buffers & Clear HUD
@@ -2935,7 +2675,7 @@ struct PythonSyntaxHighlighter {
         // Option + 7           : Snap Top-Left Corner
         // Option + 8           : Snap Top-Right Corner
         let binds: [(UInt32, Int)] = [
-            (1, kVK_ANSI_S), (2, kVK_Return), (3, kVK_ANSI_1), (4, kVK_ANSI_2), (5, kVK_ANSI_3), (29, kVK_ANSI_A),
+            (1, kVK_ANSI_S), (2, kVK_Return), (3, kVK_ANSI_1), (4, kVK_ANSI_2), (5, kVK_ANSI_3),
             (7, kVK_ANSI_Q), (8, kVK_ANSI_Z), (9, kVK_ANSI_I), (10, kVK_ANSI_R), (11, kVK_DownArrow), (12, kVK_UpArrow),
             (13, kVK_ANSI_LeftBracket), (14, kVK_ANSI_RightBracket), (15, kVK_ANSI_Minus), (16, kVK_ANSI_Equal),
             (17, kVK_LeftArrow), (18, kVK_RightArrow), (19, kVK_ANSI_H), (20, kVK_ANSI_L), (21, kVK_ANSI_K), (22, kVK_ANSI_J),
@@ -2970,7 +2710,6 @@ struct PythonSyntaxHighlighter {
         case 3: switchMode(.behavioralProjects)
         case 4: switchMode(.coding)
         case 5: switchMode(.systemDesign)
-        case 29: toggleAutoMode()
         case 7: cleanQuit()
         case 8: panel.alphaValue = panel.alphaValue > 0 ? 0 : opacity
         case 9: toggleInteractive()
