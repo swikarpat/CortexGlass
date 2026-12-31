@@ -417,6 +417,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
   - `STEALTH (.none)`: `SCScreenshotManager=0`, `SCStream=0`, `screencapture=0`, `CGDisplayStream=160000`.
   - `sharingType = .none` remains 100% excluded from `ScreenCaptureKit` (`SCStream` / `SCScreenshotManager`) and `screencapture -x`, while legacy `CGDisplayStreamCreateWithDispatchQueue` still leaks all pixels (matching `27.2.1` / `ADR-021`). Continue using Safari web apps and sharing a single browser **Window or Tab** (never Entire Screen) — note Chrome `159.0.8154.113` links `ScreenCaptureKit` *and* still imports `_CGDisplayStreamCreate`.
 
+### ADR-057: Strong-First Gemini Cascade Ordering & `-lite`-Last Rule (`models.txt`)
+* **Status**: Accepted & Implemented
+* **Decision**: Reordered `~/.config/overlay/models.txt` (backed up to `models.txt.bak`, `chmod 600`) so all 6 full/frontier models execute first (`gemini-3-flash-preview`, `gemini-helium`, `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-2.5-flash`) and both high-RPD `-lite` models (`gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`) sit at the bottom as a safety net. Updated `build_proposed_cascade()` in `scripts/update_models.py` with `is_lite_model()` tiering (`fast_full -> new_full -> temp_full -> fast_lite -> new_lite -> temp_lite`) so future `⟳ Update Models` runs never place `-lite` ahead of full models. Zero Swift rebuild or TCC re-add required.
+* **Engineering Rationale**: Previously, `3.1-flash-lite` and `3.5-flash-lite` sat at #2 and #3, causing immediate downgrade to lighter answers after just 20 requests on `3-flash-preview` while 4 stronger models sat unused below.
+
 ---
 
 ## 5. Build & Compilation Commands & Non-IDE Launching

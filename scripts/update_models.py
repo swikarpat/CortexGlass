@@ -198,6 +198,10 @@ def benchmark_model(api_key: str, model: str, timeout_s: float) -> dict:
         return {"model": model, "status": "TIMEOUT/ERR", "ttft": None, "total": total, "note": str(exc)[:70]}
 
 
+def is_lite_model(model: str) -> bool:
+    return "lite" in model.lower()
+
+
 def is_duplicate_alias(model: str, pool: set[str]) -> bool:
     if model in ("gemini-flash-lite-latest", "gemini-flash-latest", "gemini-pro-latest"):
         return True
@@ -242,18 +246,17 @@ def build_proposed_cascade(
         and (r["ttft"] or 99) <= max_ttft
         and not is_duplicate_alias(r["model"], pool)
     ]
-    new_ok.sort(key=lambda r: (r["ttft"] if r["ttft"] is not None else 99.0, r["total"]))
+    new_ok.sort(key=lambda r: (is_lite_model(r["model"]), r["ttft"] if r["ttft"] is not None else 99.0, r["total"]))
 
-    merged = list(fast_current)
-    for r in new_ok:
-        if len(merged) >= max_models:
-            break
-        merged.append(r["model"])
-    for m in slow_or_temp_current:
-        if len(merged) >= max_models:
-            break
-        merged.append(m)
+    # Always keep full/frontier models ahead of -lite models (preserving fast -> new -> temp-retry order per tier).
+    fast_full = [m for m in fast_current if not is_lite_model(m)]
+    fast_lite = [m for m in fast_current if is_lite_model(m)]
+    new_full = [r["model"] for r in new_ok if not is_lite_model(r["model"])]
+    new_lite = [r["model"] for r in new_ok if is_lite_model(r["model"])]
+    temp_full = [m for m in slow_or_temp_current if not is_lite_model(m)]
+    temp_lite = [m for m in slow_or_temp_current if is_lite_model(m)]
 
+    merged = fast_full + new_full + temp_full + fast_lite + new_lite + temp_lite
     return merged[:max_models]
 
 
