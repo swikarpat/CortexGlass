@@ -168,7 +168,7 @@ class GeminiRESTEngine {
         systemInstruction: String,
         history: [ConversationTurn],
         userText: String,
-        imageData: Data?,
+        imageDatas: [Data],
         startTime: Date,
         onFirstToken: @escaping @MainActor (Double) -> Void,
         onToken: @escaping @MainActor (String) -> Void,
@@ -187,7 +187,7 @@ class GeminiRESTEngine {
         let capturedSystem = systemInstruction
         let capturedHistory = history
         let capturedUserText = userText
-        let capturedImageData = imageData
+        let capturedImageDatas = imageDatas
 
         activeTask = Task.detached(priority: .userInitiated) {
             let preferredModel = GeminiRESTEngine.resolvedPreferredModel()
@@ -202,7 +202,7 @@ class GeminiRESTEngine {
                 ["role": turn.role, "parts": [["text": turn.text]]]
             }
             var currentParts: [[String: Any]] = [["text": capturedUserText]]
-            if let imgData = capturedImageData, !imgData.isEmpty {
+            for imgData in capturedImageDatas where !imgData.isEmpty {
                 currentParts.append([
                     "inlineData": [
                         "mimeType": "image/jpeg",
@@ -445,6 +445,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
 
     var isScreenWatching = false
     var lastScreenText: String = ""
+    var capturedPageImages: [Data] = []
+    var capturedPageOCR: String = ""
+    var lastCapturedImageHash: Int?
+    let maxCapturedPages = 4
     var screenDebounceWorkItem: DispatchWorkItem?
     let visionQueue = DispatchQueue(label: "com.swikar.vision.diff", qos: .userInteractive)
 
@@ -553,6 +557,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             silenceDuration = 0
         }
         lastScreenText = ""
+        capturedPageImages.removeAll()
+        capturedPageOCR = ""
+        lastCapturedImageHash = nil
         screenDebounceWorkItem?.cancel()
         try? FileManager.default.removeItem(atPath: "/tmp/cortex_audio_stream.wav")
 
@@ -1023,7 +1030,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             }
         }
         // Fallback structural detector if tag was omitted
-        if text.contains("```python") { return (.coding, text) }
+        if text.contains("```python") || text.contains("```java") { return (.coding, text) }
         if text.contains("\nFLOW:\n") { return (.systemDesign, text) }
         return (.behavioralProjects, text)
     }
@@ -1032,9 +1039,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
         if mode == .coding {
             return """
             ROLE: Senior Software Engineer in a live technical coding interview (CoderPad, CodePair, or multi-file Python repo).
-            LANGUAGE: Always write Python 3 (matching existing class, method, and helper signatures shown on screen).
+            LANGUAGE: Default to **Python 3**. Switch to **Java** ONLY if the word "Java" is explicitly typed/selected on screen or requested in the audio (matching existing class, method, and helper signatures).
             STYLE: Write in clean first-person ("I"). Never output meta-commentary or dense essays.
-            HUMAN-WRITABLE CODE RULE: Write straightforward, readable Python 3 the way a real human engineer types live in an interview — clear variable names, simple `for`/`if`/`else` steps, standard tools (`dict`, `set`, `list`, `deque`, `heapq`, `Counter`), and brief `#` comments on key steps. AVOID clever one-liners, nested comprehensions, walrus operators (`:=`), unnecessary classes/abstractions, obscure library tricks, or "AI code-golf". Still keep optimal (or clean practical) Big-O complexity.
+            HUMAN-WRITABLE CODE RULE: Write straightforward, readable code (Python 3 by default, or Java only when "Java" is specified) the way a real human engineer types live in an interview — clear variable names, simple `for`/`if`/`else` steps, standard tools (`dict`, `set`, `list`, `deque`, `heapq`, `Counter` in Python; `HashMap`/`HashSet`/`ArrayList`/`ArrayDeque` in Java), and brief `#` (or `//`) comments on key steps. AVOID clever one-liners, nested comprehensions, walrus operators (`:=`), unnecessary classes/abstractions, obscure library tricks, or "AI code-golf". Still keep optimal (or clean practical) Big-O complexity.
             SKEPTICISM RULE: Be technically honest — do NOT blindly agree with a flawed idea or buggy snippet. Actively check subtle bugs (<= vs <, empty strings, self-match like substring == word, off-by-one, mutation) and hidden Python costs (string slicing s[i:j] is O(M) copy, `x in list` is O(N), repeated allocations).
             MULTI-TURN RULE: If prior turns exist and the latest message modifies the same problem/repo, patch only what changed instead of rewriting unchanged working code. If the screen/audio clearly switches to a completely different coding problem, solve the new problem cleanly from scratch.
 
@@ -1098,7 +1105,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             - `[MODE: GENERAL]` — if the interviewer asks a behavioral STAR question, past project walkthrough, CS/AI/DB/Java theory, or manager scenario.
 
             RULES BY TAG:
-            - On `[MODE: CODING]`: Always Python 3, straightforward human-writable code (clear names, simple loops/if-else, brief `#` comments, no clever one-liners/nested comprehensions/obscure tricks), optimal/minimal patch matching screen signatures, check edge cases & hidden Python slicing costs (`s[i:j]` O(M)), IGNORE Ground Truth Context completely, output `### 1. THOUGHT OUT LOUD` (3 bullets), `### 2. PYTHON IMPLEMENTATION` (` ```python `), `### 3. TIME & SPACE COMPLEXITY` (`Time: O(...) | Space: O(...)`).
+            - On `[MODE: CODING]`: Default to Python 3 — switch to Java ONLY if "Java" is explicitly typed/selected on screen or requested aloud; straightforward human-writable code (clear names, simple loops/if-else, brief `#`/`//` comments, no clever one-liners/nested comprehensions/obscure tricks), optimal/minimal patch matching screen signatures, check edge cases & hidden Python slicing costs (`s[i:j]` O(M)), IGNORE Ground Truth Context completely, output `### 1. THOUGHT OUT LOUD` (3 bullets), `### 2. IMPLEMENTATION` (` ```python ` or ` ```java `), `### 3. TIME & SPACE COMPLEXITY` (`Time: O(...) | Space: O(...)`).
             - On `[MODE: DESIGN]`: Pro-level practical design (Kafka with topic/partition key + outbox + DLQ, Postgres, Redis, Elasticsearch/OpenSearch where relevant, realistic 10k-50k RPS scale, no obscure buzzword bait), IGNORE Ground Truth Context unless asked about my past project, output `### 1. SCOPE & ASSUMPTIONS` (NO open-ended questions inviting out-of-scope features; instead state 1-2 explicit "I'll assume ..." assumptions that EXACTLY match the ASCII diagram, ending with "let me know if you'd like to adjust"), `### 2. STEP-BY-STEP ASCII ARCHITECTURE` (fenced block with diagram `<= 62` chars/line, then 1 blank line, then exact literal line `FLOW:` followed by plain-English `- **(N) Two Words:** ...` bullets with MAX 2 words per title, e.g., `API Gateway`, `Redis Read`, `Outbox Publish`), `### 3. CORE CHOICES & TRADE-OFFS` (5 crisp bullets with MAX 2 words per bold label, no `&`, `/`, or `+`).
             - On `[MODE: GENERAL]`: Plain conversational first-person English. Use Ground Truth Context ONLY for behavioral/past-project questions (never fabricate metrics or force HyperRoute into pure theory/another company's scenario). Output `### 1. OPENING ANSWER / CONTEXT` (2-3 sentences), `### 2. KEY ACTIONS / CORE POINTS` (EXACTLY 3 short `- ` bullets), `### 3. OUTCOME / PRACTICAL TAKEAWAY` (2 short sentences).
 
@@ -1116,14 +1123,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
         return sys
     }
 
-    func buildUserPrompt(mode: Mode, spokenInput: String, screenContext: String, isFollowUp: Bool, hasImage: Bool) -> String {
+    func buildUserPrompt(mode: Mode, spokenInput: String, screenContext: String, isFollowUp: Bool, imageCount: Int) -> String {
         let spokenBlock = spokenInput.isEmpty
             ? "NO NEW SPOKEN AUDIO CAPTURED FOR THIS TURN (rely on the screen state and prior conversation)."
             : "\"\(spokenInput)\""
         let screenBlock = screenContext.isEmpty ? "(No OCR text detected)" : screenContext
-        let visionNote = hasImage
-            ? "\nNOTE: A live screenshot of the screen is attached alongside the OCR text. Inspect it directly for diagrams, whiteboard arrows, code indentation, highlighting, and error messages."
-            : ""
+        let visionNote: String
+        if imageCount > 1 {
+            visionNote = "\nNOTE: \(imageCount) live screenshots are attached in scroll order (page 1 first; latest screenshot is the current view). Inspect them directly for full problem statements, superscripts (e.g. 10^5), diagrams, whiteboard arrows, tables, indentation, highlighting, and error messages."
+        } else if imageCount == 1 {
+            visionNote = "\nNOTE: A live screenshot of the screen is attached alongside the OCR text. Inspect it directly for diagrams, whiteboard arrows, tables, superscripts, code indentation, highlighting, and error messages."
+        } else {
+            visionNote = ""
+        }
 
         if mode == .coding {
             let label = isFollowUp ? "INTERVIEWER FOLLOW-UP QUERY" : "INTERVIEWER AUDIO"
@@ -1150,7 +1162,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             \(screenBlock)\(visionNote)
 
             AUTO-DETECT TASK TYPE:
-            - **New DSA / LeetCode problem:** Optimal, minimal Python 3 solution matching the signature.
+            - **New DSA / LeetCode problem:** Optimal, minimal solution matching the signature (Python 3 by default; Java ONLY if "Java" is explicitly typed/selected on screen or requested aloud).
             - **Debug / Fix existing repo or failing test (incl. `?` expected values):** Pinpoint the exact root cause and output only the minimal targeted patch preserving existing class/helper names.
             - **Optimize slow / failing scale test:** Call out the real bottleneck (e.g., Python slicing s[i:j] O(M), `in list` O(N)), implement the faster version reusing existing helpers, and show `Old: O(...) -> New: O(...)` in Section 3.
             - **Code review / AI-assisted round:** Summarize in 1-2 crisp sentences, flag real flaws honestly, and give 1 short unbiased prompt for the built-in AI only if a chat pane is visible.
@@ -1336,15 +1348,79 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
     }
 
     // ========================================================================
-    // 8. Session Recording & Execution State Machine
+    // 8. Session Recording, Multi-Page Capture & Execution State Machine
     // ========================================================================
+    private func mergeCapturedOCR(existing: String, incoming: String) -> String {
+        let incTrim = incoming.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !incTrim.isEmpty else { return existing }
+        let exTrim = existing.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !exTrim.isEmpty else { return incTrim }
+
+        let exLines = exTrim.components(separatedBy: "\n")
+        let incLines = incTrim.components(separatedBy: "\n")
+        let maxMatch = min(exLines.count, incLines.count, 12)
+        var matchCount = 0
+        for count in stride(from: maxMatch, through: 2, by: -1) {
+            let buf = exLines.suffix(count).map { $0.trimmingCharacters(in: .whitespaces) }
+            let inc = incLines.prefix(count).map { $0.trimmingCharacters(in: .whitespaces) }
+            if Array(buf) == Array(inc) {
+                matchCount = count
+                break
+            }
+        }
+        let newLines = Array(incLines.dropFirst(matchCount))
+        guard !newLines.isEmpty else { return existing }
+        let existingSet = Set(exLines)
+        if !newLines.contains(where: { !existingSet.contains($0) }) {
+            return existing
+        }
+        let sep = matchCount == 0 ? "\n--- NEXT CAPTURED VIEW ---\n" : "\n"
+        return exTrim + sep + newLines.joined(separator: "\n")
+    }
+
+    @MainActor
+    private func appendCapturedSnapshot(_ snap: ScreenSnapshot) {
+        if !snap.ocrText.isEmpty {
+            capturedPageOCR = mergeCapturedOCR(existing: capturedPageOCR, incoming: snap.ocrText)
+            lastScreenText = capturedPageOCR
+        }
+        if let jpeg = snap.jpegData, !jpeg.isEmpty {
+            let h = jpeg.hashValue
+            if lastCapturedImageHash != h {
+                if capturedPageImages.count >= maxCapturedPages {
+                    // Keep page 1 (title/constraints) + latest (maxCapturedPages - 1) views.
+                    capturedPageImages.remove(at: 1)
+                }
+                capturedPageImages.append(jpeg)
+                lastCapturedImageHash = h
+            }
+        }
+    }
+
     func startSessionRecording() {
         GeminiRESTEngine.shared.cancel()
         if audioStream == nil && CGPreflightScreenCaptureAccess() {
             startAudioCapture()
         }
+
+        if isSessionRecording {
+            // Repeat Opt + S while recording: stitch another scrolled page without wiping audio!
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                let extra = await self.captureScreenContext()
+                self.appendCapturedSnapshot(extra)
+                self.renderRecordingHUD()
+                let totalKB = self.capturedPageImages.reduce(0) { $0 + $1.count } / 1024
+                print("📸 Stitched page \(self.capturedPageImages.count) (\(self.capturedPageOCR.count) chars OCR, \(totalKB) KB total JPEG)")
+            }
+            return
+        }
+
         isSessionRecording = true
         isSolving = false
+        capturedPageImages.removeAll()
+        capturedPageOCR = ""
+        lastCapturedImageHash = nil
         audioQueue.sync {
             audioSamples = preRollBuffer
             preRollBuffer.removeAll()
@@ -1352,13 +1428,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             silenceDuration = 0
         }
 
-        Task { @MainActor in
-            let baseline = await self.captureScreenContext()
-            if !baseline.ocrText.isEmpty { self.lastScreenText = baseline.ocrText }
-        }
         self.updateBorder()
         self.renderRecordingHUD()
-        print("🎙️ Session Recording STARTED (Listening & Watching)...")
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            let baseline = await self.captureScreenContext()
+            self.appendCapturedSnapshot(baseline)
+            if self.isSessionRecording {
+                self.renderRecordingHUD()
+            }
+            let totalKB = self.capturedPageImages.reduce(0) { $0 + $1.count } / 1024
+            print("📸 Baseline page \(self.capturedPageImages.count) captured (\(self.capturedPageOCR.count) chars OCR, \(totalKB) KB JPEG)")
+        }
+        print("🎙️ Session Recording STARTED (Listening & Watching — tap Opt+S again while scrolling for multi-page capture)...")
     }
 
     func stopSessionAndSolve() {
@@ -1409,14 +1491,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
                 print("⏱️ [\(String(format: "%.3f", Date().timeIntervalSince(t0)))s] Whisper: No new audio this turn (took \(String(format: "%.3f", whisperRes.dur))s)")
             }
 
-            if !screenRes.snapshot.ocrText.isEmpty {
-                self.lastScreenText = screenRes.snapshot.ocrText
-            }
-            let screenContext = screenRes.snapshot.ocrText.isEmpty ? self.lastScreenText : screenRes.snapshot.ocrText
-            let imgBytes = screenRes.snapshot.jpegData?.count ?? 0
-            print("⏱️ [\(String(format: "%.3f", Date().timeIntervalSince(t0)))s] Screen Capture & Vision OCR: \(screenRes.snapshot.lineCount) lines, JPEG \(imgBytes / 1024) KB (took \(String(format: "%.3f", screenRes.dur))s)")
+            // Merge final current screen with any pages stitched via repeated Opt + S taps
+            self.appendCapturedSnapshot(screenRes.snapshot)
+            let turnImages = self.capturedPageImages
+            let turnOCR = self.capturedPageOCR
+            self.capturedPageImages.removeAll()
+            self.capturedPageOCR = ""
+            self.lastCapturedImageHash = nil
 
-            if spoken.isEmpty && screenContext.isEmpty && screenRes.snapshot.jpegData == nil {
+            let screenContext = turnOCR.isEmpty ? self.lastScreenText : turnOCR
+            let imgBytes = turnImages.reduce(0) { $0 + $1.count }
+            print("⏱️ [\(String(format: "%.3f", Date().timeIntervalSince(t0)))s] Screen Capture & Vision OCR: \(turnImages.count) page(s), \(screenContext.count) chars, JPEG \(imgBytes / 1024) KB (took \(String(format: "%.3f", screenRes.dur))s)")
+
+            if spoken.isEmpty && screenContext.isEmpty && turnImages.isEmpty {
                 self.isSolving = false
                 self.updateBorder()
                 self.renderErrorHUD("No interviewer audio or screen content captured. Check Screen & System Audio permission or press Opt+S before speaking.")
@@ -1443,14 +1530,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
                 spokenInput: spoken,
                 screenContext: screenContext,
                 isFollowUp: isFollowUp,
-                hasImage: screenRes.snapshot.jpegData != nil
+                imageCount: turnImages.count
             )
             // Compact text-only history summary for subsequent multi-turn requests (excludes base64 image)
             let compactScreen = screenContext.count > 4000 ? String(screenContext.prefix(4000)) + "\n...(truncated)" : screenContext
             let historyUserSummary = "INTERVIEWER: \(spoken.isEmpty ? "(no new audio)" : spoken)\nSCREEN OCR:\n\(compactScreen)"
 
             let prepTime = Date().timeIntervalSince(t0)
-            print("⏱️ [\(String(format: "%.3f", prepTime))s] Local Context Ready (history turns: \(priorHistory.count)). Connecting to Gemini REST API...")
+            print("⏱️ [\(String(format: "%.3f", prepTime))s] Local Context Ready (history turns: \(priorHistory.count), images: \(turnImages.count)). Connecting to Gemini REST API...")
 
             self.streamingBuffer = ""
             self.renderStreamingHUDHeader(mode: routedMode, isFollowUp: isFollowUp, followUpNumber: priorTurnCount)
@@ -1460,7 +1547,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
                 systemInstruction: systemInstruction,
                 history: priorHistory,
                 userText: userPrompt,
-                imageData: screenRes.snapshot.jpegData,
+                imageDatas: turnImages,
                 startTime: t0,
                 onFirstToken: { ttft in
                     print("⏱️ [\(String(format: "%.3f", ttft))s] ⚡ FIRST TOKEN RECEIVED in HUD! (TTFT: \(String(format: "%.2f", ttft))s)")
@@ -1972,6 +2059,14 @@ struct PythonSyntaxHighlighter {
         let rgb = currentMode.cssRGB
         let badgeStyle = "background: rgba(\(rgb), 0.16); border-color: rgba(\(rgb), 0.55); color: rgb(\(rgb));"
 
+        let pageCount = capturedPageImages.count
+        let pageLabel = pageCount > 0
+            ? " • 📸 \(pageCount) page\(pageCount == 1 ? "" : "s") captured"
+            : ""
+        let pageTip = pageCount > 0
+            ? "Scroll and press <span class=\"hk\">Opt + S</span> again to add another page (up to \(maxCapturedPages)), or press <span class=\"hk\">Opt + Return</span> to solve."
+            : "Press <span class=\"hk\">Opt + S</span> again while scrolling to stitch multi-page prompts (up to \(maxCapturedPages))."
+
         let body: String
         let footerLeft: String
         if autoModeEnabled {
@@ -1980,16 +2075,16 @@ struct PythonSyntaxHighlighter {
                 <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 12px;">
                     <span style="font-size: 24px;">🎙️</span>
                     <div>
-                        <div style="font-size: 14px; font-weight: 700; color: var(--text);">Listening to Interviewer Question...</div>
+                        <div style="font-size: 14px; font-weight: 700; color: var(--text);">Listening &amp; Capturing\(pageLabel)</div>
                         <div style="font-size: 11.5px; color: var(--text-muted);">Smart Auto detects Coding, System Design, or Behavioral / Concepts</div>
                     </div>
                 </div>
                 <div style="font-size: 11.5px; color: var(--text); background: var(--card); border: 1px solid var(--border); padding: 8px 12px; border-radius: 6px;">
-                    Press <span class="hk">Opt + Return</span> to solve, or <span class="hk">Opt + A</span> to switch to Manual <span class="hk">1/2/3</span>.
+                    \(pageTip) Use <span class="hk">Opt + A</span> to switch to Manual <span class="hk">1/2/3</span>.
                 </div>
             </div>
             """
-            footerLeft = "10s pre-roll buffer engaged • single auto mode"
+            footerLeft = "10s pre-roll • single auto mode\(pageLabel)"
         } else {
             let modeOptions: [(Mode, String, String)] = [
                 (.behavioralProjects, "Opt + 1", "Behavioral / Projects"),
@@ -2009,7 +2104,7 @@ struct PythonSyntaxHighlighter {
                 <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 12px;">
                     <span style="font-size: 24px;">🎙️</span>
                     <div>
-                        <div style="font-size: 14px; font-weight: 700; color: var(--text);">Listening to Interviewer Question...</div>
+                        <div style="font-size: 14px; font-weight: 700; color: var(--text);">Listening &amp; Capturing\(pageLabel)</div>
                         <div style="font-size: 11.5px; color: var(--text-muted);">Manual mode locked: <strong style="color: rgb(\(rgb));">\(currentMode.label)</strong></div>
                     </div>
                 </div>
@@ -2017,11 +2112,11 @@ struct PythonSyntaxHighlighter {
                     \(pillsHtml)
                 </div>
                 <div style="font-size: 11.5px; color: var(--text); background: var(--card); border: 1px solid var(--border); padding: 8px 12px; border-radius: 6px;">
-                    Switch with <span class="hk">Opt + 1/2/3</span> (audio stays intact), <span class="hk">Opt + A</span> for Auto, or <span class="hk">Opt + Return</span> to solve.
+                    \(pageTip) Switch modes with <span class="hk">Opt + 1/2/3</span> (audio &amp; pages stay intact).
                 </div>
             </div>
             """
-            footerLeft = "10s pre-roll buffer engaged • manual mode active"
+            footerLeft = "10s pre-roll • manual mode\(pageLabel)"
         }
         renderHUD(
             badge: currentMode.tag,

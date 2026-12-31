@@ -75,7 +75,7 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 
 | Hotkey | Target Function | Behavior |
 | :--- | :--- | :--- |
-| **Option + S** | Start Session Recording | Engages manual audio sample accumulation and caches baseline screen OCR. HUD border turns Vivid Amber/Red. |
+| **Option + S** | Start Recording / Stitch Page | First tap starts system audio accumulation and captures page 1 (OCR + JPEG). Repeating `Opt + S` while recording stitches scrolled pages (up to 4 JPEGs, keeping page 1 + latest 3) without wiping audio. |
 | **Option + Return** | Stop Session & Solve | Halts accumulation, runs Whisper ANE + Vision OCR in parallel, streams Gemini REST response into HUD. Border turns Neon Gold. |
 | **Option + -** | Decrease Opacity (-0.20) | Lowers HUD window opacity in-place in 20% steps (100% -> 80% -> 60% -> 40% -> 20%) to read code/windows directly behind HUD. |
 | **Option + =** | Increase Opacity (+0.20) | Increases HUD window opacity in-place in 20% steps up to 100% solid Daylight glassmorphism. |
@@ -370,6 +370,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Status**: Accepted & Implemented
 * **Decision**: Removed `Opt + I` (`kVK_ANSI_I`, `id: 4`, now swallowed by Carbon) and `toggleHUDInteractivity()` from `SpatialVision.swift`. Updated `SpatialPanel` to match `SpatialHUD.swift` verbatim (`.titled` with hidden titlebar & hidden traffic-light buttons, `.nonactivatingPanel`, `.resizable`, `.fullSizeContentView`, `hidesOnDeactivate = false`, `ignoresMouseEvents = false`, `isMovable = true`, `canBecomeKey = false`, `canBecomeMain = false`, `sharingType = .none`) and embedded `DraggableWKWebView` (`acceptsFirstMouse = true`, top `70px`/bottom `36px` drag zones) plus a visible daylight drag handle. Added missing `/Applications/SpatialVision.app/Contents/Info.plist` with `LSUIElement = true` (`com.swikar.spatialvision`), ad-hoc re-signed the bundle, and re-registered via `lsregister -f` so no Dock icon appears on launch.
 * **Engineering Rationale**: Eliminates the extra `Opt + I` toggle so dragging/resizing works immediately with zero `window.onblur`/`visibilitychange` events. Stealth parity matches `SpatialHUD` exactly (excluded from `SCStream`, WebRTC `getDisplayMedia`, `SCScreenshotManager`, `CGWindowListCreateImage`, and `screencapture -x`; per **ADR-021**, macOS 27.2.1 does not block legacy `CGDisplayStream` / `AVCaptureScreenInput` in native Teams/Zoom desktop apps).
+
+### ADR-044: Merge `SpatialVision` Multi-Page Capture & `Java` Keyword Override into `SpatialHUD.swift`
+* **Status**: Accepted & Implemented
+* **Decision**: Upgraded `GeminiRESTEngine.streamCompletion` in `SpatialHUD.swift` from single `imageData: Data?` to `imageDatas: [Data]` (up to 4 resized JPEGs per turn, keeping page 1 + latest 3). Added `mergeCapturedOCR` / `appendCapturedSnapshot` so pressing **`Opt + S`** again while already recording stitches additional scrolled pages (non-flushing OCR + deduped JPEG) **without wiping audio**, displaying the live page count inside `renderRecordingHUD()`. Updated `Opt + 2` / `[MODE: CODING]` (and `extractModeAndStripTag` fallback) to default to **Python 3** and switch to **Java** only when `"Java"` is explicitly typed/selected on screen or requested aloud.
+* **Engineering Rationale**: Consolidates live spoken interviews and solo multi-page HackerRank assessments into one app (`SpatialHUD.app`) with SSE streaming speed, one TCC permission, zero pill clutter, and zero `Opt + Q` collision. Because `SpatialHUD` captures **system audio only** (not the MacBook microphone), silent solo assessments naturally transcribe empty and solve purely from stitched OCR + JPEGs.
 
 ---
 
