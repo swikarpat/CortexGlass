@@ -503,27 +503,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         renderIdleHUD()
         panel.orderFront(nil)
 
-        // Automatically sync with MacBook Pro system theme (Daylight vs Night/Dark) and sunrise/sunset schedules
-        DistributedNotificationCenter.default().addObserver(
-            forName: NSNotification.Name("AppleInterfaceThemeChangedNotification"),
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            guard let self = self else { return }
-            print("🌓 MacBook Pro Appearance Changed -> Auto-adjusting HUD theme...")
-            self.updateBorder()
-            if !self.isSolving && !self.isSessionRecording {
-                self.renderIdleHUD()
-            }
-        }
-
         // Hands-Free Sentinel Boot: Auto-start audio tap (Mode locked to Behavioral, Projects & Concepts default)
         startAudioCapture()
         startScreenWatcher()
-        let themeName = AppDelegate.isDaylightTheme() ? "Daylight (Light Glass)" : "Night (Dark Glass)"
         let activeModel = GeminiRESTEngine.resolvedPreferredModel()
         print("🚀 CortexGlass Online: Direct Gemini REST Engine ACTIVE (\(activeModel)). Mode: \(currentMode.label)")
-        print("🌓 Theme Engine: Synced with MacBook Pro System Appearance & Schedule -> \(themeName)")
+        print("☀️  Theme Engine: Locked to Daylight (Light Glass) permanently")
         print("🖱️  Mouse Control: Drag top header to move, drag edges to resize, trackpad to scroll (Zero CoderPad Focus Loss)")
         print("⌨️  Hotkeys: Opt+S (Continuous Listen / Stitch), Opt+Return (Solve), Opt+1/2/3 (Modes), Opt+Down/Up (Scroll), Opt+Left/Right (Move), Opt+[/] (Resize), Opt+R (Reset), Opt+Q (Quit)")
     }
@@ -1221,7 +1206,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
             - Cache (Redis) / Primary DB (Postgres) / Search (ES) as relevant
             - Explicit Allow vs Reject branch (e.g., Sold Out / HTTP 429 / error)
             - **Kafka** (with topic/partition key where async updates apply) -> downstream consumers (Search Index, Notifications, Analytics, DLQ)
-            Right below the diagram (inside the SAME code block), leave 1 blank line, write `FLOW:`, and add 1 natural first-person **problem → solution** bullet per numbered step (`- **(N) Short Title:** Since ..., I'll ... so ...`). Keep EVERY step title to **MAX 2 words** (e.g., `API Gateway`, `Redis Read`, `Atomic Write` — no `&`, `/`, or `+` stuffing extra words).
+            Right below the diagram (inside the SAME code block), leave 1 blank line, write plain literal `FLOW:` (NO `**` around `FLOW:` and NO closing triple-backticks before `FLOW:`), and add 1 natural first-person **problem → solution** bullet per numbered step (`- **(N) Short Title:** Since ..., I'll ... so ...`). Keep EVERY step title to **MAX 2 words** (e.g., `API Gateway`, `Redis Read`, `Atomic Write` — no `&`, `/`, or `+` stuffing extra words).
             ```
             [ Client ]
                 | (1) HTTPS Request
@@ -1604,31 +1589,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
     }
 
     // ========================================================================
-    // 9. Auto-Adaptive System Theme Engine (Synced with MacBook Pro Appearance & Timing)
+    // 9. Theme Engine (Locked to Daylight Only)
     // ========================================================================
     static func isDaylightTheme() -> Bool {
-        // 1. Explicit user environment override (e.g., HUD_THEME=daylight or HUD_THEME=dark)
-        if let env = ProcessInfo.processInfo.environment["HUD_THEME"]?.lowercased(), !env.isEmpty {
-            if env == "daylight" || env == "light" { return true }
-            if env == "dark" || env == "night" { return false }
-        }
-
-        // 2. macOS System Appearance (Matches System Settings -> Appearance: Light / Dark / Auto)
-        // When Auto is enabled, macOS automatically flips AppleInterfaceStyle between Light (nil) and Dark at sunrise/sunset.
-        if let style = UserDefaults.standard.string(forKey: "AppleInterfaceStyle"), style.lowercased().contains("dark") {
-            return false // MacBook Pro is in Dark / Night mode
-        }
-        if NSApplication.shared.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
-            return false // macOS effective appearance resolved to DarkAqua
-        }
-
-        // 3. Timing fallback: Daylight between 7:00 AM and 7:00 PM (19:00) local MacBook time
-        let hour = Calendar.current.component(.hour, from: Date())
-        if hour < 7 || hour >= 19 {
-            return false // Night mode
-        }
-
-        return true // Daylight mode
+        return true // Always Daylight (9am–5pm US daytime workflow; dark mode disabled)
     }
 
 // ========================================================================
@@ -2042,7 +2006,7 @@ struct PythonSyntaxHighlighter {
             thinkingLabel = "\(level.capitalized) Thinking"
         }
         let modelBadge = "\(preferredModel) • \(thinkingLabel)"
-        let themeBadge = isDaylightTheme() ? "☀️ Daylight" : "🌙 Night"
+        let themeBadge = "☀️ Daylight"
         let syncStatusText = lastModelSyncStatus.isEmpty ? "\(activeCascade.count) models active" : lastModelSyncStatus
         let syncBtnLabel = isSyncingModels ? "⏳ Checking..." : "⟳ Update Models"
         let syncDisabledAttr = isSyncingModels ? " disabled style=\"opacity:0.65;padding:4px 12px;font-size:10.5px;\"" : " style=\"padding:4px 12px;font-size:10.5px;border-color:rgba(14,165,233,0.45);color:var(--accent);\""
@@ -2310,15 +2274,28 @@ struct PythonSyntaxHighlighter {
                 return { speech, code, complexity };
             }
 
+            function stripFenceLinesJS(s) {
+                return s.split(/\\r?\\n/).filter(l => !l.trim().startsWith("```")).join("\\n").trim();
+            }
+
+            function splitDesignFlowJS(code) {
+                const m = code.match(/(?:^|\\n)[ \\t]*(?:#{1,4}[ \\t]*)?\\*{0,2}_?`?FLOW:?`?_?\\*{0,2}[ \\t]*(?:\\n|$)/i);
+                if (!m || m.index === undefined) return null;
+                const diag = stripFenceLinesJS(code.slice(0, m.index));
+                const flowTxt = stripFenceLinesJS(code.slice(m.index + m[0].length));
+                return { diag, flowTxt };
+            }
+
             function renderInlineJS(s) {
                 let esc = escapeHtmlJS(s);
                 esc = esc.replace(/\\*\\*([^*]+)\\*\\*/g, '<strong style="color: var(--accent); font-weight: 700;">$1</strong>');
                 esc = esc.replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
+                esc = esc.replace(/\\*\\*/g, "");
                 return esc.replace(/\\n/g, "<br>");
             }
 
             function formatSpeechJS(raw) {
-                let text = raw.trim();
+                let text = stripFenceLinesJS(raw);
                 if (text.startsWith('"') && text.endsWith('"') && text.length > 2) {
                     text = text.slice(1, -1).trim();
                 }
@@ -2359,16 +2336,17 @@ struct PythonSyntaxHighlighter {
                     if (window.__isCoding) {
                         c2Slot.innerHTML = '<div class="code-container" id="code-snippet" style="padding: 10px 14px; white-space: pre;">' + escapeHtmlJS(code) + "</div>";
                     } else if (window.__isDesign || code.includes("```")) {
-                        const flowIdx = code.indexOf("\\nFLOW:\\n");
-                        if (window.__isDesign && flowIdx !== -1) {
-                            const diag = code.slice(0, flowIdx).trim();
-                            const flowTxt = code.slice(flowIdx + 7).trim();
-                            c2Slot.innerHTML = '<pre><code id="code-snippet">' + escapeHtmlJS(diag) + '</code></pre>' +
+                        const split = window.__isDesign ? splitDesignFlowJS(code) : null;
+                        if (split && split.flowTxt.length > 0) {
+                            window.__rawCopyText = split.diag + "\\n\\nFLOW:\\n" + split.flowTxt;
+                            c2Slot.innerHTML = '<pre><code id="code-snippet">' + escapeHtmlJS(split.diag) + '</code></pre>' +
                                 '<div class="speech-text" style="margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border);">' +
                                 '<div style="font-size: 10px; font-weight: 700; letter-spacing: 0.6px; color: var(--text-muted); margin-bottom: 6px;">STEP-BY-STEP FLOW</div>' +
-                                formatSpeechJS(flowTxt) + '</div>';
+                                formatSpeechJS(split.flowTxt) + '</div>';
                         } else {
-                            c2Slot.innerHTML = '<pre><code id="code-snippet">' + escapeHtmlJS(code) + "</code></pre>";
+                            const cleanDiag = stripFenceLinesJS(code);
+                            window.__rawCopyText = cleanDiag;
+                            c2Slot.innerHTML = '<pre><code id="code-snippet">' + escapeHtmlJS(cleanDiag) + "</code></pre>";
                         }
                     } else {
                         c2Slot.innerHTML = '<div class="speech-text">' + formatSpeechJS(code) + "</div>";
@@ -2522,9 +2500,29 @@ struct PythonSyntaxHighlighter {
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
+    static func stripFenceLines(_ str: String) -> String {
+        return str.components(separatedBy: .newlines)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("```") }
+            .joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func splitDesignDiagramAndFlow(_ code: String) -> (diagram: String, flow: String)? {
+        let pattern = "(?:^|\\n)[ \\t]*(?:#{1,4}[ \\t]*)?\\*{0,2}_?`?FLOW:?`?_?\\*{0,2}[ \\t]*(?:\\n|$)"
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+        let range = NSRange(code.startIndex..<code.endIndex, in: code)
+        guard let match = regex.firstMatch(in: code, options: [], range: range),
+              let matchRange = Range(match.range, in: code) else { return nil }
+        let diag = stripFenceLines(String(code[..<matchRange.lowerBound]))
+        let flowTxt = stripFenceLines(String(code[matchRange.upperBound...]))
+        guard !flowTxt.isEmpty else { return nil }
+        return (diag, flowTxt)
+    }
+
     func buildCardSlots(mode: Mode, rawText: String) -> (speechHtml: String, codeSlotHtml: String, complexitySlotHtml: String, rawCode: String) {
         let (speech, code, complexity) = parseSections(raw: rawText)
         let speechHtml = speech.isEmpty ? "" : formatSpeechParagraphHTML(speech)
+        var copyText = code
 
         let codeSlotHtml: String
         if code.isEmpty {
@@ -2533,19 +2531,20 @@ struct PythonSyntaxHighlighter {
             let highlighted = PythonSyntaxHighlighter.highlight(code: code)
             codeSlotHtml = "<div class=\"code-container\" id=\"code-snippet\">\(highlighted)</div>"
         } else if mode == .systemDesign || code.contains("```") {
-            if mode == .systemDesign, let flowRange = code.range(of: "\nFLOW:\n") {
-                let diag = String(code[..<flowRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-                let flowTxt = String(code[flowRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
-                let flowHtml = formatSpeechParagraphHTML(flowTxt)
+            if mode == .systemDesign, let split = AppDelegate.splitDesignDiagramAndFlow(code) {
+                copyText = "\(split.diagram)\n\nFLOW:\n\(split.flow)"
+                let flowHtml = formatSpeechParagraphHTML(split.flow)
                 codeSlotHtml = """
-                <pre><code id="code-snippet">\(escapeHtml(diag))</code></pre>
+                <pre><code id="code-snippet">\(escapeHtml(split.diagram))</code></pre>
                 <div class="speech-text" style="margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border);">
                     <div style="font-size: 10px; font-weight: 700; letter-spacing: 0.6px; color: var(--text-muted); margin-bottom: 6px;">STEP-BY-STEP FLOW</div>
                     \(flowHtml)
                 </div>
                 """
             } else {
-                codeSlotHtml = "<pre><code id=\"code-snippet\">\(escapeHtml(code))</code></pre>"
+                let cleanDiag = AppDelegate.stripFenceLines(code)
+                copyText = cleanDiag
+                codeSlotHtml = "<pre><code id=\"code-snippet\">\(escapeHtml(cleanDiag))</code></pre>"
             }
         } else {
             codeSlotHtml = "<div class=\"speech-text\">\(formatSpeechParagraphHTML(code))</div>"
@@ -2560,7 +2559,7 @@ struct PythonSyntaxHighlighter {
             complexitySlotHtml = "<div class=\"speech-text\">\(formatSpeechParagraphHTML(complexity))</div>"
         }
 
-        return (speechHtml, codeSlotHtml, complexitySlotHtml, code)
+        return (speechHtml, codeSlotHtml, complexitySlotHtml, copyText)
     }
 
     func finishStreamingCards(mode: Mode, rawText: String, modelName: String, roundLabel: String) {
@@ -2761,7 +2760,7 @@ struct PythonSyntaxHighlighter {
     }
 
     func formatSpeechParagraphHTML(_ rawSpeech: String) -> String {
-        var text = rawSpeech.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = AppDelegate.stripFenceLines(rawSpeech)
         if text.hasPrefix("\"") && text.hasSuffix("\"") && text.count > 2 {
             text = String(text.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -2786,6 +2785,7 @@ struct PythonSyntaxHighlighter {
                 let fullRange = c1.lowerBound..<escaped.index(c2.lowerBound, offsetBy: 1)
                 escaped.replaceSubrange(fullRange, with: replacement)
             }
+            escaped = escaped.replacingOccurrences(of: "**", with: "")
             return escaped.replacingOccurrences(of: "\n", with: "<br>")
         }
 

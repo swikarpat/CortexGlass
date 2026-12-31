@@ -422,6 +422,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Decision**: Reordered `~/.config/overlay/models.txt` (backed up to `models.txt.bak`, `chmod 600`) so all 6 full/frontier models execute first (`gemini-3-flash-preview`, `gemini-helium`, `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-2.5-flash`) and both high-RPD `-lite` models (`gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`) sit at the bottom as a safety net. Updated `build_proposed_cascade()` in `scripts/update_models.py` with `is_lite_model()` tiering (`fast_full -> new_full -> temp_full -> fast_lite -> new_lite -> temp_lite`) so future `⟳ Update Models` runs never place `-lite` ahead of full models. Zero Swift rebuild or TCC re-add required.
 * **Engineering Rationale**: Previously, `3.1-flash-lite` and `3.5-flash-lite` sat at #2 and #3, causing immediate downgrade to lighter answers after just 20 requests on `3-flash-preview` while 4 stronger models sat unused below.
 
+### ADR-058: Bulletproof `FLOW:` Markdown Parsing & Daylight-Only Theme Lock
+* **Status**: Accepted & Implemented
+* **Decision**: Added `stripFenceLines(_:)` / `splitDesignDiagramAndFlow(_:)` in Swift (and matching `stripFenceLinesJS` / `splitDesignFlowJS` for live streaming) in `SpatialHUD.swift` using a case-insensitive regex matching `FLOW:` whether plain, bolded (`**FLOW:**`), heading-prefixed (`### FLOW:`), or placed after a premature closing ```` ``` ```` fence, stripping all stray triple-backtick fence lines from both diagram and flow, and removing any unmatched `**` after inline bold conversion. Hardened the `.systemDesign` prompt instruction to forbid bolding `FLOW:` or closing fences early. Locked `isDaylightTheme()` to always return `true` (removing macOS Dark Mode / `7pm–7am` night switches and the `AppleInterfaceThemeChangedNotification` observer).
+* **Engineering Rationale**: Gemini occasionally emitted ```` ``` ```` before `**FLOW:**`, causing the exact literal `\nFLOW:\n` check to miss and rendering raw ```` ``` ```` and `**` inside a horizontally clipped `<pre><code>` block. Daylight-only matches the user's 9am–5pm US schedule with zero unexpected dark-mode flashes.
+
 ---
 
 ## 5. Build & Compilation Commands & Non-IDE Launching
