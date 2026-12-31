@@ -525,7 +525,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         print("🚀 CortexGlass Online: Direct Gemini REST Engine ACTIVE (\(activeModel)). Mode: \(currentMode.label)")
         print("🌓 Theme Engine: Synced with MacBook Pro System Appearance & Schedule -> \(themeName)")
         print("🖱️  Mouse Control: Drag top header to move, drag edges to resize, trackpad to scroll (Zero CoderPad Focus Loss)")
-        print("⌨️  Hotkeys: Opt+S (Record), Opt+Return (Stop & Solve), Opt+Down/Up (Scroll), Opt+Left/Right (Move), Opt+[/] (Resize), Opt+I (Lock), Opt+O (Quit)")
+        print("⌨️  Hotkeys: Opt+S (Continuous Listen / Stitch), Opt+Return (Solve), Opt+1/2/3 (Modes), Opt+Down/Up (Scroll), Opt+Left/Right (Move), Opt+[/] (Resize), Opt+R (Reset), Opt+Q (Quit)")
     }
 
     // Dynamic Border Visual Feedback:
@@ -806,15 +806,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         ]
         let whisperBin = whisperPaths.first { FileManager.default.fileExists(atPath: $0) } ?? "/opt/homebrew/bin/whisper-cli"
 
+        let homeDir = FileManager.default.homeDirectoryForCurrentUser.path
         let modelPaths = [
+            "\(homeDir)/.config/overlay/whisper/ggml-large-v3-turbo-q5_0.bin",
+            "\(homeDir)/.config/overlay/whisper/ggml-small.en.bin",
+            "/usr/local/bin/whisper-engine/ggml-large-v3-turbo-q5_0.bin",
+            "/usr/local/bin/whisper-engine/ggml-small.en.bin",
             "/usr/local/bin/whisper-engine/ggml-base.en.bin",
             "/opt/homebrew/share/whisper-cpp/models/ggml-base.en.bin"
         ]
         let modelBin = modelPaths.first { FileManager.default.fileExists(atPath: $0) } ?? "/usr/local/bin/whisper-engine/ggml-base.en.bin"
+        let techPrompt = "Software engineering interview: Python, Java, SQL, Kafka, Redis, PostgreSQL, Kubernetes, Docker, gRPC, REST API, microservices, sharding, replication, idempotency, rate limiter, outbox, DLQ, p99 latency, throughput, Big-O, hash map, binary tree, sliding window, LeetCode, AWS, GCP, LLM, RAG, vLLM."
 
         let p = Process()
         p.executableURL = URL(fileURLWithPath: whisperBin)
-        p.arguments = ["-m", modelBin, "-f", tmpPath, "--no-timestamps", "-nt", "-t", "8"]
+        p.arguments = ["-m", modelBin, "-f", tmpPath, "-l", "en", "--no-timestamps", "-nt", "-t", "8", "--prompt", techPrompt]
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = Pipe()
@@ -831,7 +837,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let low = cleaned.lowercased()
         let junk: Set<String> = ["you", "you.", "thank you", "thank you.", "thanks for watching.", "bye.", ".", "(no audio)"]
-        if low.isEmpty || junk.contains(low) {
+        if low.isEmpty || junk.contains(low) || low.contains("software engineering interview: python, java") {
             return ""
         }
         return cleaned
@@ -1376,7 +1382,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
                 } else {
                     let count = self.capturedPageImages.count
                     let liveSuffix = " • 🎙️ Live • 📸 \(count)p"
-                    self.webView.evaluateJavaScript("(function(){var el=document.getElementById('footer-left'); if(el){var base=el.textContent.split(' • 🎙️ Live')[0]; el.textContent=base+'\(liveSuffix)';}})();", completionHandler: nil)
+                    _ = try? await self.webView.evaluateJavaScript("(function(){var el=document.getElementById('footer-left'); if(el){var base=el.textContent.split(' • 🎙️ Live')[0]; el.textContent=base+'\(liveSuffix)';}})();")
                 }
                 let totalKB = self.capturedPageImages.reduce(0) { $0 + $1.count } / 1024
                 print("📸 Stitched page \(self.capturedPageImages.count) (\(self.capturedPageOCR.count) chars OCR, \(totalKB) KB total JPEG) — audio still live")
@@ -1993,10 +1999,12 @@ struct PythonSyntaxHighlighter {
                 }
             }
 
-            await MainActor.run {
+            let finalOk = ok
+            let finalSummary = summary
+            await MainActor.run { [weak self] in
                 guard let self = self else { return }
                 self.isSyncingModels = false
-                let badge = ok ? "✅ \(summary)" : "⚠️ \(String(summary.prefix(48)))"
+                let badge = finalOk ? "✅ \(finalSummary)" : "⚠️ \(String(finalSummary.prefix(48)))"
                 self.lastModelSyncStatus = badge
                 if !self.isSolving && !self.isSessionRecording {
                     self.renderIdleHUD()
