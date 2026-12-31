@@ -409,6 +409,14 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Decision**: Updated Homebrew (`brew update`) and upgraded `whisper.cpp` cleanly from `1.9.2` → `1.9.6` (with `ggml 0.22.0` → `1.3.0`, `ca-certificates 2026-12-03`, and full bottle provenance attestation — no security checks bypassed). Downloaded `ggml-large-v3-turbo-q5_0.bin` (`574,041,195` bytes) to `~/.config/overlay/whisper/`, updated `transcribeSamples(_:)` in `SpatialHUD.swift` to prefer `large-v3-turbo-q5_0` (then `small.en`, falling back to `ggml-base.en.bin`), forced `-l en`, added a technical-vocabulary `--prompt` (with prompt-echo filtering), fixed the stale `Opt+O` boot log line to `Opt+Q`, and silenced the remaining Swift 6 `#SendableClosureCaptures` and `evaluateJavaScript` warnings.
 * **Engineering Rationale**: `base.en` dropped punctuation, accents, and engineering acronyms (`Kafka`, `PostgreSQL`, `gRPC`, `idempotency`, `p99`). `whisper.cpp 1.9.6` + `ggml 1.3.0` + `large-v3-turbo-q5_0` on Apple Silicon Metal + `-l en` + `--prompt` delivers major accuracy gains with fast cached GPU execution.
 
+### ADR-056: Empirical Stealth & Stack Verification on macOS `27.3.1` (`26C91`)
+* **Status**: Verified
+* **Decision**: Ran a live 400×400 magenta (`#FF00FF`) pixel-count probe (`CONTROL` `sharingType = .readOnly` vs `STEALTH` `sharingType = .none`) on macOS `27.3.1 (Build 26C91)` alongside `whisper-cli 1.9.6` (`ggml 1.3.0`), `Apple Swift 6.4.4`, `scripts/update_models.py`, and both pytest suites. No code changes required.
+* **Empirical Finding (macOS `27.3.1`, Build `26C91`)**:
+  - `CONTROL (.readOnly)`: `SCScreenshotManager=160000`, `SCStream=160000`, `screencapture=160000`, `CGDisplayStream=160000`.
+  - `STEALTH (.none)`: `SCScreenshotManager=0`, `SCStream=0`, `screencapture=0`, `CGDisplayStream=160000`.
+  - `sharingType = .none` remains 100% excluded from `ScreenCaptureKit` (`SCStream` / `SCScreenshotManager`) and `screencapture -x`, while legacy `CGDisplayStreamCreateWithDispatchQueue` still leaks all pixels (matching `27.2.1` / `ADR-021`). Continue using Safari web apps and sharing a single browser **Window or Tab** (never Entire Screen) — note Chrome `159.0.8154.113` links `ScreenCaptureKit` *and* still imports `_CGDisplayStreamCreate`.
+
 ---
 
 ## 5. Build & Compilation Commands & Non-IDE Launching
