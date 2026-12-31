@@ -103,12 +103,12 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 | **`Option + ]`** | Expand HUD (1.10x) | **Zero** | In-place scale up up to `85% W × 100% H`. |
 | **`Option + Down`** | Remote Scroll Down (+350px) | **Zero** | Smooth JS scroll inside HUD without leaving browser. |
 | **`Option + Up`** | Remote Scroll Up (-350px) | **Zero** | Smooth JS scroll inside HUD without leaving browser. |
-| **`Option + I`** | Toggle Mouse Interactivity | **Zero** (`canBecomeKey = false`) | Click-through toggle for dragging/copying without blurring the browser tab. |
+| **`Mouse Drag / Resize`** | Move or Resize HUD | **Zero** (`canBecomeKey = false`) | Drag top header bar (`70px`) to move or drag edges/corners to resize with zero browser blur. |
 | **`Option + R`** | Reset for Next Question | **Zero** | Cancels active request, clears stitched pages/JPEGs, `lastGeneratedCode`, and `solveCount`, restores READY card for Q2/Q3. |
 | **`Option + X`** | Cancel & Hide | **Zero** | Cancels active Gemini request and hides HUD (keeps stitched pages if any). |
 | **`Option + Q`** | Clean Quit | **Zero** | Unlocks `/tmp/com.swikar.spatialvision.lock` and exits (`exit(0)`). |
 
-*(Note: `Option + C` and `Option + T` are removed and actively swallowed by Carbon to prevent stray `ç`/`†` leaks.)*
+*(Note: `Option + C`, `Option + T`, and `Option + I` are removed and actively swallowed by Carbon to prevent stray `ç`/`†`/`ˆ` leaks.)*
 
 ---
 
@@ -365,6 +365,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Status**: Accepted & Implemented
 * **Decision**: Converted both `PillContentView`/`PillState` and `SpatialPanel`/`HUDRenderer` (CSS tokens, Python syntax highlighting, opacity toast, and `Opt + I` active border) in `SpatialVision.swift` from dark mode to `SpatialHUD`'s high-contrast Daylight palette (frosted white `#ffffff`, slate `#0f172a` text, sky `#0284c7`, violet `#7c3aed`, emerald `#047857`, amber `#b45309`, crimson `#b91c1c`).
 * **Engineering Rationale**: Optimized for daytime 9am–5pm legibility while preserving full zero-focus-theft protection (`.nonactivatingPanel`, `canBecomeKey = false`, `canBecomeMain = false`).
+
+### ADR-043: Remove `Opt + I`, Always-On Zero-Focus Mouse Drag/Resize (`DraggableWKWebView`)
+* **Status**: Accepted & Implemented
+* **Decision**: Removed `Opt + I` (`kVK_ANSI_I`, `id: 4`, now swallowed by Carbon) and `toggleHUDInteractivity()` from `SpatialVision.swift`. Updated `SpatialPanel` to match `SpatialHUD.swift` verbatim (`.titled` with hidden titlebar & hidden traffic-light buttons, `.nonactivatingPanel`, `.resizable`, `.fullSizeContentView`, `hidesOnDeactivate = false`, `ignoresMouseEvents = false`, `isMovable = true`, `canBecomeKey = false`, `canBecomeMain = false`, `sharingType = .none`) and embedded `DraggableWKWebView` (`acceptsFirstMouse = true`, top `70px`/bottom `36px` drag zones) plus a visible daylight drag handle.
+* **Engineering Rationale**: Eliminates the extra `Opt + I` toggle so dragging/resizing works immediately with zero `window.onblur`/`visibilitychange` events. Stealth parity matches `SpatialHUD` exactly (excluded from `SCStream`, WebRTC `getDisplayMedia`, `SCScreenshotManager`, `CGWindowListCreateImage`, and `screencapture -x`; per **ADR-021**, macOS 27.2.1 does not block legacy `CGDisplayStream` / `AVCaptureScreenInput` in native Teams/Zoom desktop apps).
 
 ---
 

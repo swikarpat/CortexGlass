@@ -114,18 +114,23 @@ class PillPanel: NSPanel {
 // 4. Stealth Right-Half Spatial Panel (Zero Focus Theft)
 // ============================================================================
 class SpatialPanel: NSPanel {
-    var isInteractive = false
-
     init(rect: NSRect) {
-        super.init(contentRect: rect, styleMask: [.nonactivatingPanel, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        super.init(contentRect: rect, styleMask: [.titled, .nonactivatingPanel, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         sharingType = .none
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        hidesOnDeactivate = false
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        ignoresMouseEvents = true
+        ignoresMouseEvents = false
+        isMovable = true
         isMovableByWindowBackground = true
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        standardWindowButton(.closeButton)?.isHidden = true
+        standardWindowButton(.miniaturizeButton)?.isHidden = true
+        standardWindowButton(.zoomButton)?.isHidden = true
         contentView?.wantsLayer = true
         contentView?.layer?.cornerRadius = 14
         contentView?.layer?.masksToBounds = true
@@ -137,6 +142,46 @@ class SpatialPanel: NSPanel {
     // Never become Key/Main window so assessment browser tabs never trigger blur events.
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+}
+
+// Native zero-focus dragging engine (matches SpatialHUD.swift)
+class DraggableWKWebView: WKWebView {
+    private var dragStartMouseLocation: NSPoint?
+    private var dragStartWindowOrigin: NSPoint?
+    private var isDraggingWindow = false
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        let loc = convert(event.locationInWindow, from: nil)
+        if loc.y <= 70 || loc.y >= (bounds.height - 36) {
+            isDraggingWindow = true
+            dragStartMouseLocation = NSEvent.mouseLocation
+            dragStartWindowOrigin = window?.frame.origin
+            return
+        }
+        isDraggingWindow = false
+        super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if isDraggingWindow, let startMouse = dragStartMouseLocation, let startOrigin = dragStartWindowOrigin, let win = window {
+            let currentMouse = NSEvent.mouseLocation
+            win.setFrameOrigin(NSPoint(x: startOrigin.x + (currentMouse.x - startMouse.x), y: startOrigin.y + (currentMouse.y - startMouse.y)))
+            return
+        }
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if isDraggingWindow {
+            isDraggingWindow = false
+            dragStartMouseLocation = nil
+            dragStartWindowOrigin = nil
+            return
+        }
+        super.mouseUp(with: event)
+    }
 }
 
 // ============================================================================
@@ -777,7 +822,10 @@ enum HUDRenderer {
         return """
         <!DOCTYPE html><html><head><meta charset="utf-8"><style>\(baseCSS())</style></head>
         <body>
-        <div class="hdr">
+        <div style="width:100%;height:10px;margin-top:-4px;margin-bottom:6px;display:flex;align-items:center;justify-content:center;cursor:grab;user-select:none;-webkit-user-select:none;">
+            <div style="width:40px;height:4px;border-radius:2px;background:#94a3b8;opacity:0.45;"></div>
+        </div>
+        <div class="hdr" style="cursor:grab;user-select:none;-webkit-user-select:none;">
             <div class="brand">SPATIALVISION · ASSESSMENT HUD</div>
             <div class="badges">\(headerBadges)</div>
         </div>
@@ -818,7 +866,7 @@ enum HUDRenderer {
                 <div><span class="hk">Opt + - / =</span>Opacity in 20% steps (20%–100%)</div>
                 <div><span class="hk">Opt + [ / ]</span>Scale window (0.90x / 1.10x)</div>
                 <div><span class="hk">Opt + ↑ / ↓</span>Scroll answer without leaving browser</div>
-                <div><span class="hk">Opt + I</span>Toggle mouse click / drag (keeps browser focused)</div>
+                <div><span class="hk">Mouse</span>Drag top bar to move, drag edges to resize</div>
                 <div><span class="hk">Opt + X</span>Cancel active request &amp; hide</div>
                 <div><span class="hk">Opt + Q</span>Quit SpatialVision</div>
             </div>
@@ -897,7 +945,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var pillPanel: PillPanel!
     var pillView: PillContentView!
     var hudPanel: SpatialPanel!
-    var hudWebView: WKWebView!
+    var hudWebView: DraggableWKWebView!
     var currentOpacity: CGFloat = 1.0
     var lastGeneratedCode = ""
     var solveCount = 0
@@ -922,7 +970,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .nonPersistent()
-        hudWebView = WKWebView(frame: hudPanel.contentView!.bounds, configuration: cfg)
+        hudWebView = DraggableWKWebView(frame: hudPanel.contentView!.bounds, configuration: cfg)
         hudWebView.autoresizingMask = [.width, .height]
         hudWebView.setValue(false, forKey: "drawsBackground")
         hudPanel.contentView?.addSubview(hudWebView)
@@ -954,7 +1002,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             (1, kVK_ANSI_S),             // Option + S : Capture & stitch page (repeat while scrolling)
             (2, kVK_Return),             // Option + Return : Solve or auto-diagnose failing tests
             (3, kVK_ANSI_Z),             // Option + Z : Show / hide HUD window
-            (4, kVK_ANSI_I),             // Option + I : Toggle mouse interactivity
             (5, kVK_ANSI_LeftBracket),   // Option + [ : Scale down (0.90x)
             (6, kVK_ANSI_RightBracket),  // Option + ] : Scale up (1.10x)
             (7, kVK_ANSI_Minus),         // Option + - : Opacity -20%
@@ -990,7 +1037,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         case 1:  triggerCapturePage()
         case 2:  triggerSolveOrDiagnose()
         case 3:  toggleHUDVisibility()
-        case 4:  toggleHUDInteractivity()
         case 5:  scaleHUD(0.90)
         case 6:  scaleHUD(1.10)
         case 7:  adjustOpacity(-0.20)
@@ -1052,19 +1098,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             hudPanel.alphaValue = currentOpacity
             hudPanel.orderFront(nil)
         }
-    }
-
-    func toggleHUDInteractivity() {
-        hudPanel.isInteractive.toggle()
-        hudPanel.ignoresMouseEvents = !hudPanel.isInteractive
-        if hudPanel.isInteractive {
-            hudPanel.contentView?.layer?.borderColor = NSColor(red: 0.06, green: 0.09, blue: 0.16, alpha: 0.90).cgColor
-            hudPanel.contentView?.layer?.borderWidth = 2.5
-        } else {
-            hudPanel.contentView?.layer?.borderColor = NSColor(red: 0.01, green: 0.52, blue: 0.78, alpha: 0.85).cgColor
-            hudPanel.contentView?.layer?.borderWidth = 2.0
-        }
-        print("🖱️ SpatialVision Interactivity: \(hudPanel.isInteractive ? "ON" : "OFF (Click-Through)")")
     }
 
     func triggerCapturePage() {
@@ -1151,8 +1184,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         activeTask?.cancel()
         activeTask = nil
         hudPanel.alphaValue = 0.0
-        hudPanel.isInteractive = false
-        hudPanel.ignoresMouseEvents = true
         let pages = SpatialOCRManager.shared.pageCount
         pillView.applyState(pages > 0 ? .captured(pages) : .idle)
         print("🛑 Cancelled active request & hid HUD.")
@@ -1164,8 +1195,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         SpatialOCRManager.shared.reset()
         lastGeneratedCode = ""
         solveCount = 0
-        hudPanel.isInteractive = false
-        hudPanel.ignoresMouseEvents = true
         hudPanel.contentView?.layer?.borderColor = NSColor(red: 0.01, green: 0.52, blue: 0.78, alpha: 0.85).cgColor
         hudPanel.contentView?.layer?.borderWidth = 2.0
         hudWebView.loadHTMLString(HUDRenderer.readyHTML(pages: 0, chars: 0), baseURL: nil)
