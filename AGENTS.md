@@ -90,13 +90,12 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 | **Trackpad** | Content Scroll | Two-finger smooth scrolling with Zero Focus Theft. |
 | **Option + [ / ]** | Scale HUD (0.90x / 1.10x) | Keyboard in-place scale down/up anchored within visible screen bounds. |
 
-### SpatialVision Assessment HUD Hotkeys (Answer-Only, No Auto-Typing)
+### SpatialVision Assessment HUD Hotkeys (Answer-Only, 2-Key `Opt+S` / `Opt+Return` Flow)
 
 | Hotkey | Purpose | Focus Impact on Browser | Behavior |
 | :--- | :--- | :--- | :--- |
-| **`Option + C`** | Capture & Stitch Page | **Zero** | Appends current screen OCR + downscaled JPEG (up to 4 pages, keeping page 1 + latest 3) without wiping earlier pages. |
-| **`Option + S`** | Solve in Right-Half HUD | **Zero** | Combines stitched pages + current view -> Gemini 7-model cascade -> renders 3 clean cards (*Approach*, syntax-highlighted human-writable *Solution*, *Complexity*). No auto-typing. |
-| **`Option + T`** | Diagnose Failing Tests | **Zero** | Reads current test console + code + stitched prompt -> renders *Bug Diagnosis*, *Corrected Code*, and *Edge Cases*. |
+| **`Option + S`** | Capture & Stitch Page | **Zero** | Appends current screen OCR + downscaled JPEG (up to 4 pages, keeping page 1 + latest 3). Tap repeatedly while scrolling long prompts or after running failing tests; keeps an already-displayed solution visible on follow-ups. |
+| **`Option + Return`** | Solve / Auto-Fix | **Zero** | Submits stitched pages + current screen (+ previous solution on follow-ups) to Gemini 7-model cascade. Auto-routes via `[MODE: SOLVE]` or `[MODE: FIX]` to render either (*Approach*, syntax-highlighted *Solution*, *Complexity*) or (*Bug Diagnosis*, *Corrected Code*, *Edge Cases & Complexity*). |
 | **`Option + Z`** | Stealth Visibility Toggle | **Zero** | In-place visual toggle (`0.0` $\leftrightarrow$ `currentOpacity`); never steals focus. |
 | **`Option + -`** | Decrease Opacity (-0.20) | **Zero** | Lowers HUD opacity in-place in 20% steps down to 20%. |
 | **`Option + =`** | Increase Opacity (+0.20) | **Zero** | Increases HUD opacity in-place in 20% steps up to 100%. |
@@ -105,9 +104,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 | **`Option + Down`** | Remote Scroll Down (+350px) | **Zero** | Smooth JS scroll inside HUD without leaving browser. |
 | **`Option + Up`** | Remote Scroll Up (-350px) | **Zero** | Smooth JS scroll inside HUD without leaving browser. |
 | **`Option + I`** | Toggle Mouse Interactivity | **Zero** (`canBecomeKey = false`) | Click-through toggle for dragging/copying without blurring the browser tab. |
-| **`Option + R`** | Reset Session & Buffers | **Zero** | Cancels active request, clears stitched pages/JPEGs and `lastGeneratedCode`, restores READY card for Q2/Q3. |
+| **`Option + R`** | Reset for Next Question | **Zero** | Cancels active request, clears stitched pages/JPEGs, `lastGeneratedCode`, and `solveCount`, restores READY card for Q2/Q3. |
 | **`Option + X`** | Cancel & Hide | **Zero** | Cancels active Gemini request and hides HUD (keeps stitched pages if any). |
 | **`Option + Q`** | Clean Quit | **Zero** | Unlocks `/tmp/com.swikar.spatialvision.lock` and exits (`exit(0)`). |
+
+*(Note: `Option + C` and `Option + T` are removed and actively swallowed by Carbon to prevent stray `ç`/`†` leaks.)*
 
 ---
 
@@ -351,9 +352,14 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Engineering Rationale**: Vision OCR captures text inside images but flattens 2D tables, loses tree/graph edges and arrows, and drops visual error highlights/indentation cues; attaching the resized JPEG restores full visual comprehension with zero extra screenshots.
 
 ### ADR-040: Answer-Only `SpatialVision` HUD, `Opt + C` Multi-Page Capture & Removal of `BiometricTyper`
-* **Status**: Accepted & Implemented
+* **Status**: Accepted & Superseded in hotkey flow by **ADR-041**
 * **Decision**: Removed `BiometricTyper` and `IntentionalMistake` from `SpatialVision.swift` entirely (eliminating synthetic HID keystroke injection, double-indent/auto-pair bugs, and Accessibility dependency). Added **`Opt + C`** (`kVK_ANSI_C`, `id: 14`) multi-page capture storing up to 4 resized JPEGs (`1440`px, `0.72` quality; preserving page 1 + latest 3) plus non-flushing stitched OCR (`preserveBuffer: true`). Upgraded the right-half HUD window to match `SpatialHUD.swift`'s launch geometry (`visibleFrame` center → right edge, full height), enforced `canBecomeKey = false` / `canBecomeMain = false` unconditionally (zero browser blur), and added native Swift rendering (`HUDRenderer`) with 3 dark-mode cards (*Approach & Edge Cases*, Python syntax-highlighted human-writable *Solution*, *Complexity*) for both `Opt + S` and `Opt + T` (plus a `Copy` button and READY hotkey legend).
-* **Engineering Rationale**: Reading clean, syntax-highlighted code from a zero-focus right-half HUD and typing manually avoids every HackerRank indentation, auto-close, soft-wrap, and typing-speed failure mode while supporting arbitrarily long scrolled prompts via `Opt + C`.
+* **Engineering Rationale**: Reading clean, syntax-highlighted code from a zero-focus right-half HUD and typing manually avoids every HackerRank indentation, auto-close, soft-wrap, and typing-speed failure mode while supporting arbitrarily long scrolled prompts.
+
+### ADR-041: Unified 2-Key `Opt + S` / `Opt + Return` Flow with `[MODE: SOLVE|FIX]` Auto-Routing in `SpatialVision.swift`
+* **Status**: Accepted & Implemented
+* **Decision**: Removed `Opt + C` and `Opt + T` from `SpatialVision.swift` (both actively swallowed by Carbon). Unified all capture onto **`Opt + S`** (`preserveBuffer: true`, up to 4 JPEGs keeping page 1 + latest 3; keeps an existing solution card visible when `solveCount > 0`) and all solving/debugging onto **`Opt + Return`** via `requestSolveOrDiagnose(bundle:previousSolution:solveCount:)`. Gemini emits `[MODE: SOLVE]` or `[MODE: FIX]` on line 1 (with section-header fallback) so failing test consoles and errors automatically render *Bug Diagnosis* / *Corrected Code* / *Edge Cases & Complexity* without any separate hotkey.
+* **Engineering Rationale**: Matches `SpatialHUD`'s exact 2-key muscle memory (`Opt + S` capture → `Opt + Return` solve/fix) so candidates never have to memorize extra mode keys under assessment time pressure.
 
 ---
 

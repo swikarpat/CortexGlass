@@ -30,19 +30,19 @@ enum PillState {
         let green = NSColor(red: 0.10, green: 0.88, blue: 0.52, alpha: 1.0)
         switch self {
         case .idle:
-            return ("READY", "[Opt+C Capture | Opt+S Solve]", "●", NSColor(white: 0.55, alpha: 0.90))
+            return ("READY", "[Opt+S Capture | Opt+CR Solve]", "●", NSColor(white: 0.55, alpha: 0.90))
         case .captured(let n):
             let s = n == 1 ? "1 PAGE" : "\(n) PAGES"
-            return ("CAPTURED \(s)", "[Scroll+Opt+C | Opt+S Solve]", "📸", cyan)
+            return ("CAPTURED \(s)", "[Opt+S More | Opt+CR Solve]", "📸", cyan)
         case .analyzing(let n):
             let s = n == 1 ? "1 page" : "\(n) pages"
             return ("SOLVING...", "[OCR + \(s) -> Gemini]", "⚡", amber)
         case .solutionReady:
-            return ("SOLUTION READY", "[Opt+T Fix | Opt+Z Hide]", "✅", green)
+            return ("SOLUTION READY", "[Opt+S+CR Fix | Opt+Z Hide]", "✅", green)
         case .evaluating:
             return ("DIAGNOSING...", "[Reading Console & Code]", "⚠️", amber)
         case .diagnosticReady:
-            return ("FIX READY", "[Opt+Z Hide | Opt+R Reset]", "🛠️", cyan)
+            return ("FIX READY", "[Opt+S+CR Retry | Opt+R Next]", "🛠️", cyan)
         case .error(let msg):
             return (msg.isEmpty ? "ERROR" : msg, "[Opt+R to Reset]", "❌", NSColor(red: 0.95, green: 0.20, blue: 0.20, alpha: 1.0))
         }
@@ -55,7 +55,7 @@ enum PillState {
 class PillContentView: NSView {
     private let iconLabel = NSTextField(labelWithString: "●")
     private let titleLabel = NSTextField(labelWithString: "READY")
-    private let hintLabel = NSTextField(labelWithString: "[Opt+C Capture | Opt+S Solve]")
+    private let hintLabel = NSTextField(labelWithString: "[Opt+S Capture | Opt+CR Solve]")
     var currentState: PillState = .idle
 
     override init(frame: NSRect) {
@@ -338,13 +338,19 @@ class GeminiRESTClient {
         return nil
     }
 
-    func requestSolution(bundle: CaptureBundle) async throws -> GeminiAnswer {
-        let imgNote = bundle.jpegPages.isEmpty ? "" : "\nNOTE: \(bundle.jpegPages.count) live screenshot(s) are attached in scroll order (page 1 first). Inspect them directly for full problem text, superscripts (e.g. 10^5), diagrams, tree/graph edges, tables, sample cases, and exact starter function signatures."
+    func requestSolveOrDiagnose(bundle: CaptureBundle, previousSolution: String, solveCount: Int) async throws -> GeminiAnswer {
+        let imgNote = bundle.jpegPages.isEmpty ? "" : "\nNOTE: \(bundle.jpegPages.count) live screenshot(s) are attached in scroll order (page 1 first; latest screenshot is the user's current view). Inspect them directly for full problem text, superscripts (e.g. 10^5), diagrams, tree/graph edges, tables, sample cases, red error underlines, failing test output, and exact starter function signatures."
+        let prevBlock = previousSolution.isEmpty ? "" : "\nPREVIOUSLY SHOWN SOLUTION (solve count: \(solveCount)):\n\(previousSolution)\n"
         let prompt = """
-        You are an expert software engineer helping me solve a coding assessment problem. I will read your answer and type it manually.
+        You are an expert software engineer and debugger helping me on a coding assessment. I will read your answer and type/edit it manually.
 
         STITCHED SCREEN / OCR CONTEXT (\(bundle.pageCount) page(s)):
         \(bundle.ocrText)\(imgNote)
+        \(prevBlock)
+
+        AUTO-DETECT MODE (put this exact tag alone on line 1):
+        - `[MODE: FIX]` — if the latest screen shows failing tests, runtime/syntax/indentation errors, tracebacks, `Wrong Answer`, `Time Limit Exceeded`, expected-vs-actual diffs, or a buggy existing implementation to fix.
+        - `[MODE: SOLVE]` — otherwise (new or clean coding problem to solve from scratch).
 
         RULES:
         - Detect the exact programming language and starter signature from the screen (default to Python 3 if ambiguous).
@@ -352,7 +358,9 @@ class GeminiRESTClient {
         - Keep optimal (or clean practical) time and space complexity matching the constraints.
         - Output the COMPLETE runnable function matching the starter signature (NO `if __name__ == '__main__':` boilerplate unless the screen has no starter function).
 
-        OUTPUT EXACTLY THESE 3 SECTIONS:
+        OUTPUT FORMAT — Line 1 MUST be `[MODE: SOLVE]` or `[MODE: FIX]`, followed immediately by EXACTLY 3 sections:
+
+        If `[MODE: SOLVE]`:
         ### 1. APPROACH & EDGE CASES
         - **Approach:** 1 crisp sentence naming the algorithm / data structure and why it fits constraints.
         - **Key Steps:** 1-2 short lines summarizing the exact logic.
@@ -365,25 +373,8 @@ class GeminiRESTClient {
 
         ### 3. COMPLEXITY
         Time: O(...) | Space: O(...) — 1 short phrase confirming it clears the problem constraints.
-        """
-        return try await executeGeminiRequest(prompt: prompt, images: bundle.jpegPages)
-    }
 
-    func requestDiagnosticAssistance(bundle: CaptureBundle, previousSolution: String) async throws -> GeminiAnswer {
-        let imgNote = bundle.jpegPages.isEmpty ? "" : "\nNOTE: \(bundle.jpegPages.count) live screenshot(s) are attached. Inspect the latest screenshot directly for red error underlines, failing test output, expected vs actual diffs, tables, and indentation."
-        let prevBlock = previousSolution.isEmpty ? "" : "\nPREVIOUSLY SHOWN SOLUTION:\n\(previousSolution)\n"
-        let prompt = """
-        You are an expert debugging partner for a live coding assessment. I will read your fix and edit my code manually.
-
-        STITCHED SCREEN / ERROR CONTEXT (\(bundle.pageCount) page(s)):
-        \(bundle.ocrText)\(imgNote)
-        \(prevBlock)
-
-        RULES:
-        - Pinpoint the exact root cause (off-by-one, wrong return type/case, indentation, edge case, timeout, or constraint overflow).
-        - Output the COMPLETE corrected function in the exact same language as the screen, clean and human-writable with brief comments.
-
-        OUTPUT EXACTLY THESE 3 SECTIONS:
+        If `[MODE: FIX]`:
         ### 1. BUG DIAGNOSIS
         - **Root Cause:** 1-2 plain sentences naming the exact bug and failing test case.
         - **Why This Fixes It:** 1 short sentence explaining the fix.
@@ -517,6 +508,19 @@ enum HUDRenderer {
          .replacingOccurrences(of: "<", with: "&lt;")
          .replacingOccurrences(of: ">", with: "&gt;")
          .replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
+    static func extractModeAndStripTag(_ raw: String) -> (isDiagnostic: Bool, body: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("[MODE: FIX]") {
+            return (true, String(trimmed.dropFirst("[MODE: FIX]".count)).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        if trimmed.hasPrefix("[MODE: SOLVE]") {
+            return (false, String(trimmed.dropFirst("[MODE: SOLVE]".count)).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        // Fallback detection if tag was omitted
+        let isDiag = trimmed.contains("### 1. BUG DIAGNOSIS") || trimmed.contains("### 2. CORRECTED CODE")
+        return (isDiag, trimmed)
     }
 
     static func parseThreeSections(_ raw: String) -> ParsedAnswer {
@@ -789,8 +793,8 @@ enum HUDRenderer {
             ? "<span class=\"badge badge-ok\">READY</span>"
             : "<span class=\"badge badge-warn\">\(pages) PAGE\(pages == 1 ? "" : "S") STITCHED (\(chars) chars)</span>"
         let tip = pages == 0
-            ? "<p class=\"muted\">Scroll to the top of a long prompt and tap <strong>Opt + C</strong>, scroll down and tap <strong>Opt + C</strong> again, then press <strong>Opt + S</strong>. Short 1-screen prompts can go straight to <strong>Opt + S</strong>.</p>"
-            : "<p>Captured <strong>\(pages) page\(pages == 1 ? "" : "s")</strong> (\(chars) OCR chars). Scroll down and press <strong>Opt + C</strong> to add another page, or press <strong>Opt + S</strong> to solve.</p>"
+            ? "<p class=\"muted\">Press <strong>Opt + S</strong> to capture the screen (scroll down and press <strong>Opt + S</strong> again for long prompts), then press <strong>Opt + Return</strong> to solve. If tests fail, run them and press <strong>Opt + S</strong> → <strong>Opt + Return</strong> again to auto-diagnose &amp; fix.</p>"
+            : "<p>Captured <strong>\(pages) page\(pages == 1 ? "" : "s")</strong> (\(chars) OCR chars). Scroll and press <strong>Opt + S</strong> to add more pages, or press <strong>Opt + Return</strong> to solve.</p>"
         let body = """
         <div class="card">
             <div class="label label-green">● Assessment Mode — Manual Typing</div>
@@ -799,9 +803,8 @@ enum HUDRenderer {
         <div class="card">
             <div class="label">Hotkeys</div>
             <div class="hk-grid">
-                <div><span class="hk">Opt + C</span>Capture &amp; stitch current view (up to 4 pages)</div>
-                <div><span class="hk">Opt + S</span>Solve (uses stitched pages + current screen)</div>
-                <div><span class="hk">Opt + T</span>Diagnose failing tests / console drawer</div>
+                <div><span class="hk">Opt + S</span>Capture &amp; stitch page (repeat while scrolling, up to 4)</div>
+                <div><span class="hk">Opt + Return</span>Solve — or auto-fix if errors / failing tests are visible</div>
                 <div><span class="hk">Opt + R</span>Reset pages &amp; clear (between Q1 → Q2 → Q3)</div>
                 <div><span class="hk">Opt + Z</span>Show / hide window</div>
                 <div><span class="hk">Opt + - / =</span>Opacity in 20% steps (20%–100%)</div>
@@ -833,14 +836,16 @@ enum HUDRenderer {
         <div class="card">
             <div class="label label-rose">❌ \(escapeHtml(title))</div>
             <p>\(escapeHtml(message))</p>
-            <p class="muted" style="margin-top:8px;">Press <strong>Opt + R</strong> to reset, or retry with <strong>Opt + S</strong> / <strong>Opt + T</strong>.</p>
+            <p class="muted" style="margin-top:8px;">Press <strong>Opt + R</strong> to reset, or retry with <strong>Opt + S</strong> → <strong>Opt + Return</strong>.</p>
         </div>
         """
         return wrapPage(headerBadges: badges, body: body)
     }
 
-    static func answerHTML(answer: GeminiAnswer, isDiagnostic: Bool, pageCount: Int) -> (html: String, extractedCode: String) {
-        let parsed = parseThreeSections(answer.text)
+    static func answerHTML(answer: GeminiAnswer, pageCount: Int) -> (html: String, extractedCode: String, isDiagnostic: Bool) {
+        let routed = extractModeAndStripTag(answer.text)
+        let isDiagnostic = routed.isDiagnostic
+        let parsed = parseThreeSections(routed.body)
         let sec1Title = isDiagnostic ? "🐛 Bug Diagnosis" : "🧠 Approach &amp; Edge Cases"
         let sec2Title = isDiagnostic ? "🛠️ Corrected Code" : "💻 Solution"
         let sec3Title = isDiagnostic ? "⏱️ Edge Cases &amp; Complexity" : "⏱️ Complexity"
@@ -873,7 +878,7 @@ enum HUDRenderer {
             \(formatBulletText(parsed.sec3))
         </div>
         """
-        return (wrapPage(headerBadges: badges, body: sec1Html + sec2Html + sec3Html), parsed.code)
+        return (wrapPage(headerBadges: badges, body: sec1Html + sec2Html + sec3Html), parsed.code, isDiagnostic)
     }
 }
 
@@ -887,6 +892,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var hudWebView: WKWebView!
     var currentOpacity: CGFloat = 1.0
     var lastGeneratedCode = ""
+    var solveCount = 0
     var activeTask: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -916,7 +922,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         hudPanel.orderFront(nil)
 
         setupHotkeys()
-        print("🚀 SpatialVision Online (Answer-Only HUD + Opt+C Multi-Page Capture). Ready.")
+        print("🚀 SpatialVision Online (Opt+S Capture -> Opt+Return Solve/Fix). Ready.")
     }
 
     func setupHotkeys() {
@@ -937,8 +943,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let binds: [(UInt32, Int)] = [
-            (1, kVK_ANSI_S),             // Option + S : Solve (uses stitched pages + current view)
-            (2, kVK_ANSI_T),             // Option + T : Diagnose failing tests / console
+            (1, kVK_ANSI_S),             // Option + S : Capture & stitch page (repeat while scrolling)
+            (2, kVK_Return),             // Option + Return : Solve or auto-diagnose failing tests
             (3, kVK_ANSI_Z),             // Option + Z : Show / hide HUD window
             (4, kVK_ANSI_I),             // Option + I : Toggle mouse interactivity
             (5, kVK_ANSI_LeftBracket),   // Option + [ : Scale down (0.90x)
@@ -947,10 +953,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             (8, kVK_ANSI_Equal),         // Option + = : Opacity +20%
             (9, kVK_DownArrow),          // Option + Down : Scroll down (+350px)
             (10, kVK_UpArrow),           // Option + Up : Scroll up (-350px)
-            (11, kVK_ANSI_R),            // Option + R : Reset pages & HUD
+            (11, kVK_ANSI_R),            // Option + R : Reset pages & HUD (next question)
             (12, kVK_ANSI_X),            // Option + X : Cancel active request & hide
-            (13, kVK_ANSI_Q),            // Option + Q : Clean quit
-            (14, kVK_ANSI_C)             // Option + C : Capture & stitch page
+            (13, kVK_ANSI_Q)             // Option + Q : Clean quit
         ]
         for (id, key) in binds { regHK(key, id) }
 
@@ -974,8 +979,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func handleHotkey(_ id: UInt32) {
         switch id {
-        case 1:  triggerSolvePipeline()
-        case 2:  triggerDiagnosticPipeline()
+        case 1:  triggerCapturePage()
+        case 2:  triggerSolveOrDiagnose()
         case 3:  toggleHUDVisibility()
         case 4:  toggleHUDInteractivity()
         case 5:  scaleHUD(0.90)
@@ -987,7 +992,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         case 11: resetAll()
         case 12: cancelAndHide()
         case 13: cleanQuit()
-        case 14: triggerCapturePage()
         default: break
         }
     }
@@ -1065,68 +1069,30 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let totalKB = bundle.jpegPages.reduce(0) { $0 + $1.count } / 1024
             print("📸 Captured page \(bundle.pageCount) (\(bundle.ocrText.count) chars OCR, \(totalKB) KB JPEG total)")
             self.pillView.applyState(.captured(bundle.pageCount))
-            self.hudWebView.loadHTMLString(
-                HUDRenderer.readyHTML(pages: bundle.pageCount, chars: bundle.ocrText.count),
-                baseURL: nil
-            )
-            self.hudPanel.alphaValue = self.currentOpacity
-            self.hudPanel.orderFront(nil)
-        }
-    }
-
-    func triggerSolvePipeline() {
-        activeTask?.cancel()
-        let hasPriorPages = SpatialOCRManager.shared.pageCount > 0
-        pillView.applyState(.analyzing(max(1, SpatialOCRManager.shared.pageCount)))
-        hudWebView.loadHTMLString(
-            HUDRenderer.loadingHTML(
-                title: "SOLVING",
-                detail: hasPriorPages ? "Combining stitched pages + current screen and calling Gemini..." : "Capturing screen (OCR + JPEG) and calling Gemini..."
-            ),
-            baseURL: nil
-        )
-        hudPanel.alphaValue = currentOpacity
-        hudPanel.orderFront(nil)
-
-        activeTask = Task { @MainActor [weak self] in
-            guard let self = self else { return }
-            guard let bundle = await SpatialOCRManager.shared.captureAndStitch(preserveBuffer: hasPriorPages) else {
-                self.pillView.applyState(.error("OCR FAILED"))
-                self.hudWebView.loadHTMLString(HUDRenderer.errorHTML(title: "CAPTURE FAILED", message: "Could not read screen. Check Screen & System Audio Recording permission."), baseURL: nil)
-                return
-            }
-            if Task.isCancelled { return }
-            let totalKB = bundle.jpegPages.reduce(0) { $0 + $1.count } / 1024
-            print("⚡ Solving \(bundle.pageCount) page(s) (\(bundle.ocrText.count) chars OCR, \(totalKB) KB JPEG)...")
-            self.pillView.applyState(.analyzing(bundle.pageCount))
-
-            do {
-                let answer = try await GeminiRESTClient.shared.requestSolution(bundle: bundle)
-                if Task.isCancelled { return }
-                let rendered = HUDRenderer.answerHTML(answer: answer, isDiagnostic: false, pageCount: bundle.pageCount)
-                if !rendered.extractedCode.isEmpty {
-                    self.lastGeneratedCode = rendered.extractedCode
-                }
-                self.hudWebView.loadHTMLString(rendered.html, baseURL: nil)
+            // Keep existing solution visible on screen when capturing a follow-up error/test view.
+            if self.solveCount == 0 {
+                self.hudWebView.loadHTMLString(
+                    HUDRenderer.readyHTML(pages: bundle.pageCount, chars: bundle.ocrText.count),
+                    baseURL: nil
+                )
                 self.hudPanel.alphaValue = self.currentOpacity
                 self.hudPanel.orderFront(nil)
-                self.pillView.applyState(.solutionReady)
-            } catch is CancellationError {
-                return
-            } catch {
-                print("❌ Solve Error: \(error.localizedDescription)")
-                let title = error.localizedDescription.contains("API_KEY") ? "NO API KEY" : "SOLVE ERROR"
-                self.pillView.applyState(.error(title))
-                self.hudWebView.loadHTMLString(HUDRenderer.errorHTML(title: title, message: error.localizedDescription), baseURL: nil)
             }
         }
     }
 
-    func triggerDiagnosticPipeline() {
+    func triggerSolveOrDiagnose() {
         activeTask?.cancel()
-        pillView.applyState(.evaluating)
+        let priorPages = SpatialOCRManager.shared.pageCount
+        let isRetry = solveCount > 0
+        pillView.applyState(isRetry ? .evaluating : .analyzing(max(1, priorPages)))
         hudWebView.loadHTMLString(
-            HUDRenderer.loadingHTML(title: "DIAGNOSING", detail: "Reading test failure / console output and comparing with your solution..."),
+            HUDRenderer.loadingHTML(
+                title: isRetry ? "SOLVING / DIAGNOSING" : "SOLVING",
+                detail: priorPages > 0
+                    ? "Sending \(priorPages) stitched page(s) + current screen to Gemini..."
+                    : "Capturing current screen (OCR + JPEG) and calling Gemini..."
+            ),
             baseURL: nil
         )
         hudPanel.alphaValue = currentOpacity
@@ -1136,33 +1102,39 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self = self else { return }
             guard let bundle = await SpatialOCRManager.shared.captureAndStitch(preserveBuffer: true) else {
                 self.pillView.applyState(.error("OCR FAILED"))
-                self.hudWebView.loadHTMLString(HUDRenderer.errorHTML(title: "CAPTURE FAILED", message: "Could not read screen."), baseURL: nil)
+                self.hudWebView.loadHTMLString(HUDRenderer.errorHTML(title: "CAPTURE FAILED", message: "Could not read screen. Check Screen & System Audio Recording permission."), baseURL: nil)
                 return
             }
             if Task.isCancelled { return }
             let totalKB = bundle.jpegPages.reduce(0) { $0 + $1.count } / 1024
-            print("🔍 Diagnosing console with \(bundle.pageCount) page(s) (\(bundle.ocrText.count) chars OCR, \(totalKB) KB JPEG)...")
+            print("⚡ Submitting \(bundle.pageCount) page(s) (\(bundle.ocrText.count) chars OCR, \(totalKB) KB JPEG, turn \(self.solveCount + 1))...")
+            if !isRetry {
+                self.pillView.applyState(.analyzing(bundle.pageCount))
+            }
 
             do {
-                let answer = try await GeminiRESTClient.shared.requestDiagnosticAssistance(
+                let answer = try await GeminiRESTClient.shared.requestSolveOrDiagnose(
                     bundle: bundle,
-                    previousSolution: self.lastGeneratedCode
+                    previousSolution: self.lastGeneratedCode,
+                    solveCount: self.solveCount
                 )
                 if Task.isCancelled { return }
-                let rendered = HUDRenderer.answerHTML(answer: answer, isDiagnostic: true, pageCount: bundle.pageCount)
+                let rendered = HUDRenderer.answerHTML(answer: answer, pageCount: bundle.pageCount)
                 if !rendered.extractedCode.isEmpty {
                     self.lastGeneratedCode = rendered.extractedCode
                 }
+                self.solveCount += 1
                 self.hudWebView.loadHTMLString(rendered.html, baseURL: nil)
                 self.hudPanel.alphaValue = self.currentOpacity
                 self.hudPanel.orderFront(nil)
-                self.pillView.applyState(.diagnosticReady)
+                self.pillView.applyState(rendered.isDiagnostic ? .diagnosticReady : .solutionReady)
             } catch is CancellationError {
                 return
             } catch {
-                print("❌ Diagnostic Error: \(error.localizedDescription)")
-                self.pillView.applyState(.error("DIAG ERROR"))
-                self.hudWebView.loadHTMLString(HUDRenderer.errorHTML(title: "DIAG ERROR", message: error.localizedDescription), baseURL: nil)
+                print("❌ Solve/Fix Error: \(error.localizedDescription)")
+                let title = error.localizedDescription.contains("API_KEY") ? "NO API KEY" : "SOLVE ERROR"
+                self.pillView.applyState(.error(title))
+                self.hudWebView.loadHTMLString(HUDRenderer.errorHTML(title: title, message: error.localizedDescription), baseURL: nil)
             }
         }
     }
@@ -1183,6 +1155,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         activeTask = nil
         SpatialOCRManager.shared.reset()
         lastGeneratedCode = ""
+        solveCount = 0
         hudPanel.isInteractive = false
         hudPanel.ignoresMouseEvents = true
         hudPanel.contentView?.layer?.borderColor = NSColor(red: 0.22, green: 0.74, blue: 0.97, alpha: 0.85).cgColor
