@@ -1,0 +1,58 @@
+services:
+  controlplane:
+    build: .
+    container_name: cortexglass-controlplane
+    ports:
+      - "8090:8090"
+    environment:
+      SERVICE_NAME: cortexglass-controlplane
+      SERVICE_ENV: docker-local
+      LOG_LEVEL: INFO
+      LOG_JSON: "true"
+      DATABASE_URL: "postgresql+psycopg://cortex:${POSTGRES_PASSWORD:-cortex_dev_only}@postgres:5432/cortexglass"
+      REDIS_URL: "redis://redis:6379/0"
+      RATE_LIMIT_CAPACITY: "10"
+      RATE_LIMIT_REFILL_PER_SEC: "2.0"
+      BOOTSTRAP_ADMIN_EMAIL: "${BOOTSTRAP_ADMIN_EMAIL:-}"
+      BOOTSTRAP_ADMIN_PASSWORD: "${BOOTSTRAP_ADMIN_PASSWORD:-}"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: cortexglass-postgres
+    environment:
+      POSTGRES_DB: cortexglass
+      POSTGRES_USER: cortex
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-cortex_dev_only}"
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cortex -d cortexglass"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: cortexglass-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  pgdata:

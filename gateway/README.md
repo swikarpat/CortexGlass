@@ -1,4 +1,4 @@
-# CortexGlass Gateway — Phase 1 (Observability-First)
+# CortexGlass Gateway (Data Plane & Observability)
 
 Enterprise-grade **Python 3 + FastAPI** observability lab living inside `CortexGlass/gateway/` without touching your live `SpatialHUD.app` daemon.
 

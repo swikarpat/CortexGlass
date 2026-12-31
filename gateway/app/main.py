@@ -1,4 +1,4 @@
-"""FastAPI Observability Gateway for CortexGlass (Phase 1: Logs + Traces + Metrics)."""
+"""FastAPI Data Plane & Observability Gateway for CortexGlass (Logs, Traces, Metrics)."""
 
 from __future__ import annotations
 
