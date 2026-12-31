@@ -1744,6 +1744,11 @@ struct PythonSyntaxHighlighter {
         """
     }
 
+    func modeBadgeStyle(for mode: Mode) -> String {
+        let rgb = mode.cssRGB
+        return "background: rgba(\(rgb), 0.16); border-color: rgba(\(rgb), 0.55); color: rgb(\(rgb));"
+    }
+
     func renderHUD(
         badge: String,
         badgeStyle: String = "",
@@ -1752,8 +1757,11 @@ struct PythonSyntaxHighlighter {
         footerLeft: String = "",
         footerRight: String = "",
         footerAlways: Bool = false,
-        scripts: String = ""
+        scripts: String = "",
+        accentMode: Mode? = nil
     ) {
+        let activeMode = accentMode ?? currentMode
+        let activeRGB = activeMode.cssRGB
         let footerHtml = (footerAlways || !footerLeft.isEmpty || !footerRight.isEmpty) ? """
         <div class="footer">
             <span id="footer-left">\(footerLeft)</span>
@@ -1763,14 +1771,14 @@ struct PythonSyntaxHighlighter {
         let pillSlotHtml = pillHtml.isEmpty
             ? "<div id=\"status-pill-slot\" style=\"display:none;\"></div>"
             : "<div id=\"status-pill-slot\">\(pillHtml)</div>"
-        let inlineBadgeStyle = badgeStyle.isEmpty ? "" : " style=\"\(badgeStyle)\""
+        let resolvedBadgeStyle = badgeStyle.isEmpty ? modeBadgeStyle(for: activeMode) : badgeStyle
 
         let html = """
         <!DOCTYPE html><html><head><meta charset="utf-8"><style>\(baseCSS())</style></head><body>
         <div class="drag-bar"><div class="drag-handle"></div></div>
         <div class="header">
-            <div class="brand">SPATIAL HUD</div>
-            <div class="mode-badge" id="mode-badge"\(inlineBadgeStyle)>\(badge)</div>
+            <div class="brand" id="brand-title" style="color: rgb(\(activeRGB));">SPATIAL HUD</div>
+            <div class="mode-badge" id="mode-badge" style="\(resolvedBadgeStyle)">\(badge)</div>
             \(pillSlotHtml)
         </div>
         \(body)
@@ -1879,22 +1887,35 @@ struct PythonSyntaxHighlighter {
         let syncBtnLabel = isSyncingModels ? "⏳ Checking..." : "⟳ Update Models"
         let syncDisabledAttr = isSyncingModels ? " disabled style=\"opacity:0.65;padding:4px 12px;font-size:10.5px;\"" : " style=\"padding:4px 12px;font-size:10.5px;border-color:rgba(14,165,233,0.45);color:var(--accent);\""
 
+        let modeRows: [(Mode, String, String, String)] = [
+            (.behavioralProjects, "Opt + 1", "Behavioral, Projects & Concepts", "STAR, past project, or theory"),
+            (.coding, "Opt + 2", "Coding / DSA", "Python 3 (new, bug-fix, optimize) + Big-O"),
+            (.systemDesign, "Opt + 3", "System Design", "Kafka + ASCII + Flow + 5 trade-offs")
+        ]
+        let modeRowsHtml = modeRows.map { (m, hk, title, desc) in
+            let mRgb = m.cssRGB
+            let isActive = (m == currentMode)
+            let rowStyle = isActive
+                ? "background: rgba(\(mRgb), 0.12); border: 1.5px solid rgba(\(mRgb), 0.55); border-radius: 7px; padding: 6px 8px;"
+                : "border: 1.5px solid transparent; border-radius: 7px; padding: 6px 8px; opacity: 0.78;"
+            let hkStyle = isActive
+                ? "min-width: 66px; text-align: center; background: rgba(\(mRgb), 0.18); border-color: rgba(\(mRgb), 0.55); color: rgb(\(mRgb));"
+                : "min-width: 66px; text-align: center;"
+            let activeDot = isActive ? "<span style=\"color: rgb(\(mRgb)); font-size: 9px; margin-left: auto;\">●</span>" : ""
+            return """
+                <div style="display: flex; align-items: baseline; gap: 8px; \(rowStyle)">
+                    <span class="hk" style="\(hkStyle)">\(hk)</span>
+                    <div><strong style="color: rgb(\(mRgb));">\(title)</strong> — \(desc)</div>
+                    \(activeDot)
+                </div>
+            """
+        }.joined(separator: "\n")
+        let activeBadgeStyle = modeBadgeStyle(for: currentMode)
         let modeSectionHtml = """
         <div class="card" style="margin-bottom: 12px; padding: 14px 16px;">
-            <div class="card-label label-speech"><span>MODES (OPT + 1 / 2 / 3)</span></div>
-            <div style="display: flex; flex-direction: column; gap: 8px; font-size: 12px; margin-bottom: 10px;">
-                <div style="display: flex; align-items: baseline; gap: 8px;">
-                    <span class="hk" style="min-width: 66px; text-align: center;">Opt + 1</span>
-                    <div><strong style="color: var(--accent);">Behavioral, Projects & Concepts</strong> — STAR, past project, or theory</div>
-                </div>
-                <div style="display: flex; align-items: baseline; gap: 8px;">
-                    <span class="hk" style="min-width: 66px; text-align: center;">Opt + 2</span>
-                    <div><strong style="color: var(--accent);">Coding / DSA</strong> — Python 3 (new, bug-fix, optimize) + Big-O</div>
-                </div>
-                <div style="display: flex; align-items: baseline; gap: 8px;">
-                    <span class="hk" style="min-width: 66px; text-align: center;">Opt + 3</span>
-                    <div><strong style="color: var(--accent);">System Design</strong> — Kafka + ASCII + Flow + 5 trade-offs</div>
-                </div>
+            <div class="card-label" style="color: rgb(\(currentMode.cssRGB));"><span>MODES (OPT + 1 / 2 / 3)</span></div>
+            <div style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; margin-bottom: 10px;">
+                \(modeRowsHtml)
             </div>
             <div style="font-size: 11.5px; color: var(--text-muted);">
                 Press <span class="hk">Opt + S</span> → <span class="hk">Opt + Return</span> to capture and solve.
@@ -1913,7 +1934,7 @@ struct PythonSyntaxHighlighter {
             <div style="display: flex; justify-content: center; gap: 8px; font-size: 10.5px;">
                 <span class="pill pill-latency">\(modelBadge)</span>
                 <span class="pill pill-latency">\(themeBadge)</span>
-                <span class="pill pill-ready">Active: \(currentMode.tag)</span>
+                <span class="pill" style="\(activeBadgeStyle)">Active: \(currentMode.tag)</span>
             </div>
             <div style="display: flex; justify-content: center; align-items: center; gap: 8px; margin-top: 10px;">
                 <button id="sync-models-btn" class="copy-btn"\(syncDisabledAttr) onclick="if(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.modelSync){window.webkit.messageHandlers.modelSync.postMessage('sync');}">\(syncBtnLabel)</button>
@@ -2221,6 +2242,10 @@ struct PythonSyntaxHighlighter {
             };
 
             window.applyFinalCards = function(payload) {
+                const brand = document.getElementById("brand-title");
+                if (brand && payload.brandStyle) {
+                    brand.setAttribute("style", payload.brandStyle);
+                }
                 const badge = document.getElementById("mode-badge");
                 if (badge && payload.badge) {
                     badge.textContent = payload.badge;
@@ -2318,7 +2343,8 @@ struct PythonSyntaxHighlighter {
             footerLeft: "Streaming live...",
             footerRight: "<span class=\"hk\">Opt+Down/Up</span> Scroll • <span class=\"hk\">Opt+Left/Right</span> Move • <span class=\"hk\">Opt+[/]</span> Resize",
             footerAlways: true,
-            scripts: scripts
+            scripts: scripts,
+            accentMode: mode
         )
     }
 
@@ -2384,7 +2410,8 @@ struct PythonSyntaxHighlighter {
         let rgb = mode.cssRGB
         let payload: [String: String] = [
             "badge": "\(mode.tag) • \(roundLabel)",
-            "badgeStyle": "background: rgba(\(rgb), 0.16); border-color: rgba(\(rgb), 0.55); color: rgb(\(rgb));",
+            "badgeStyle": modeBadgeStyle(for: mode),
+            "brandStyle": "color: rgb(\(rgb));",
             "card1Label": meta.card1,
             "card2Label": meta.card2,
             "card2SubBadge": meta.codeSubBadge,
@@ -2481,7 +2508,8 @@ struct PythonSyntaxHighlighter {
             body: "\(speechHtml)\n\(codeHtml)\n\(complexityHtml)",
             footerLeft: modelName,
             footerRight: "<span class=\"hk\">Opt+Down/Up</span> Scroll • <span class=\"hk\">Opt+Left/Right</span> Move • <span class=\"hk\">Opt+[/]</span> Resize",
-            scripts: scripts
+            scripts: scripts,
+            accentMode: mode
         )
     }
 

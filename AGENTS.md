@@ -394,6 +394,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Decision**: Removed `Opt + 7` (`id: 27`, `kVK_ANSI_7`) and `Opt + 8` (`id: 28`, `kVK_ANSI_8`) from `binds`, `handleKey(_:)`, and the `renderIdleHUD()` shortcut grid in `SpatialHUD.swift`, and removed the unused `ScreenCorner` enum and `snapToCorner(_:)` helper. Kept `kVK_ANSI_7` and `kVK_ANSI_8` in `allCandidateKeys` so accidental taps remain actively swallowed by Carbon (`id: 9999`, preventing `¶` / `•` leaks).
 * **Engineering Rationale**: Reduces unnecessary shortcut clutter; `Opt + 5 / 6` (left/right edge snap), `Opt + [ / ]` (scaling), arrow nudging, and header dragging already cover all HUD placement needs.
 
+### ADR-053: Mode-Matched Accent Colors for HUD Title, Badge & `Active:` Pill (`Opt + 1 / 2 / 3`)
+* **Status**: Accepted & Implemented
+* **Decision**: Added `modeBadgeStyle(for:)` and an `accentMode: Mode? = nil` parameter to `renderHUD(...)` in `SpatialHUD.swift` so the `SPATIAL HUD` brand title (`#brand-title`), top mode badge (`#mode-badge`), and `Active:` pill on the idle screen all inherit the selected mode's exact border color (`Opt + 1` rose, `Opt + 2` sky blue, `Opt + 3` violet) across idle, recording, solving, streaming, final, and error views (including JS updates via `brandStyle` in `window.applyFinalCards`). Styled each row of the idle `MODES (OPT + 1 / 2 / 3)` card in its own mode color with a tinted border/background highlight and `●` indicator on the active row, and tinted the `MODES` header to match the active mode.
+* **Engineering Rationale**: Previously, `SPATIAL HUD` and several badges stayed hardcoded sky blue while `Active:` stayed green, forcing candidates to squint at the border or text tag to confirm the active prompt. Matching title, badge, pill, and row colors gives instant peripheral visibility when switching between `Opt + 1 / 2 / 3`.
+
 ---
 
 ## 5. Build & Compilation Commands & Non-IDE Launching
