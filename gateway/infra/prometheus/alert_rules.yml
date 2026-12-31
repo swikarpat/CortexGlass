@@ -1,0 +1,31 @@
+groups:
+  - name: cortexglass_gateway_slo
+    rules:
+      - alert: HighGatewayErrorRate
+        expr: |
+          (sum(rate(cortexglass_requests_total{status=~"5.."}[2m]))
+           / clamp_min(sum(rate(cortexglass_requests_total[2m])), 0.001)) > 0.05
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "CortexGlass Gateway 5xx rate above 5%"
+          description: "Inspect failed traces in Jaeger (status=ERROR) and redacted JSON logs."
+
+      - alert: HighModelFailoverRate
+        expr: sum(rate(cortexglass_model_failovers_total[5m])) > 0.2
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Frequent Gemini model failovers detected"
+          description: "One or more upstream Gemini models are timing out, 429-ing, or returning 503."
+
+      - alert: HighModelTTFT
+        expr: histogram_quantile(0.95, sum(rate(cortexglass_model_ttft_seconds_bucket[5m])) by (le)) > 3.5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 Gemini TTFT exceeded 3.5s"
+          description: "Check which model is slow in Grafana and consider running scripts/update_models.py."

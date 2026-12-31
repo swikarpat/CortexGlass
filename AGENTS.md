@@ -370,6 +370,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Decision**: Added an on-demand **`⟳ Update Models`** button inside `renderIdleHUD()`'s welcome card (positioned below the top 85px `DraggableWKWebView` drag zone) wired via `WKScriptMessageHandler` (`modelSync`) to execute `scripts/update_models.py --apply` asynchronously with zero focus theft and zero Swift rebuilds. Upgraded `update_models.py` ranking to **sticky canary semantics**: drops only retired/unusable models (`404`, `400`, paid-only `limit: 0`), keeps proven models at the bottom on transient `429`/`503`/timeouts, promotes newly verified fast non-alias models to the active list, backs up `models.txt.bak`, and prints a concise `SUMMARY:` status line back to the HUD. Also changed `renderIdleHUD()`'s model badge to display `resolvedCandidateModels().first`.
 * **Engineering Rationale**: Gives the candidate explicit one-click control before an interview or assessment instead of an invisible background cron job, while ensuring transient API congestion never drops proven backup models.
 
+### ADR-048: `gateway/` Phase 1 — Observability-First Python 3 Gateway (Logs + Traces + Metrics)
+* **Status**: Accepted & Implemented
+* **Decision**: Created `gateway/` inside `CortexGlass` (keeping `SpatialHUD.swift` and `/Applications/SpatialHUD.app` completely untouched) as a Python 3 / FastAPI observability lab with `structlog` JSON logs (`trace_id`/`span_id` injection + secret/PII redaction), vendor-neutral OpenTelemetry tracing (`InMemorySpanExporter` in tests, OTLP/HTTP → Jaeger in Compose, swap 1 env var for GCP Cloud Trace), isolated Prometheus metrics (`CollectorRegistry` + alert rules), auto-provisioned Grafana Golden Signals dashboard, `MOCK_GEMINI=true` fault injection (`/v1/simulate`: `happy`, `failover_chain`, `pii_redaction`, `all_fail`), non-root `Dockerfile`, and `pytest` tests.
+* **Engineering Rationale**: Separates enterprise learning (logs, trace waterfalls, metrics, alerts — and later Auth/DB/Redis/STRIDE security) from the latency-critical macOS stealth daemon so experiments never risk breaking a live interview.
+
 ---
 
 ## 5. Build & Compilation Commands & Non-IDE Launching

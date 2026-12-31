@@ -1,0 +1,61 @@
+services:
+  gateway:
+    build: .
+    container_name: cortexglass-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      SERVICE_NAME: cortexglass-gateway
+      SERVICE_ENV: docker-local
+      LOG_LEVEL: INFO
+      LOG_JSON: "true"
+      MOCK_GEMINI: "${MOCK_GEMINI:-true}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      GEMINI_TIMEOUT_SECONDS: "5.0"
+      GEMINI_THINKING_LEVEL: "LOW"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4318/v1/traces"
+      OTEL_CONSOLE_EXPORT: "false"
+    depends_on:
+      - jaeger
+    restart: unless-stopped
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    container_name: cortexglass-jaeger
+    ports:
+      - "16686:16686" # Jaeger Trace Waterfall UI
+      - "4318:4318"   # OTLP/HTTP trace receiver
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: cortexglass-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/prometheus/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=7d"
+    depends_on:
+      - gateway
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    container_name: cortexglass-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:-admin}"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      - prometheus
+      - jaeger
+    restart: unless-stopped
