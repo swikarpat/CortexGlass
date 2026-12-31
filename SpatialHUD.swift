@@ -1030,7 +1030,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             }
         }
         // Fallback structural detector if tag was omitted
-        if text.contains("```python") || text.contains("```java") { return (.coding, text) }
+        if text.contains("```python") { return (.coding, text) }
         if text.contains("\nFLOW:\n") { return (.systemDesign, text) }
         return (.behavioralProjects, text)
     }
@@ -1039,9 +1039,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
         if mode == .coding {
             return """
             ROLE: Senior Software Engineer in a live technical coding interview (CoderPad, CodePair, or multi-file Python repo).
-            LANGUAGE: Default to **Python 3**. Switch to **Java** ONLY if the word "Java" is explicitly typed/selected on screen or requested in the audio (matching existing class, method, and helper signatures).
+            LANGUAGE: Default to **Python 3** (matching existing class, method, and helper signatures; use another language only if explicitly shown or requested on screen/audio).
             STYLE: Write in clean first-person ("I"). Never output meta-commentary or dense essays.
-            HUMAN-WRITABLE CODE RULE: Write straightforward, readable code (Python 3 by default, or Java only when "Java" is specified) the way a real human engineer types live in an interview — clear variable names, simple `for`/`if`/`else` steps, standard tools (`dict`, `set`, `list`, `deque`, `heapq`, `Counter` in Python; `HashMap`/`HashSet`/`ArrayList`/`ArrayDeque` in Java), and brief `#` (or `//`) comments on key steps. AVOID clever one-liners, nested comprehensions, walrus operators (`:=`), unnecessary classes/abstractions, obscure library tricks, or "AI code-golf". Still keep optimal (or clean practical) Big-O complexity.
+            HUMAN-WRITABLE CODE RULE: Write straightforward, readable code (Python 3 by default) the way a real human engineer types live in an interview — clear variable names, simple `for`/`if`/`else` steps, standard library tools (`dict`, `set`, `list`, `deque`, `heapq`, `Counter`), and brief `#` (or `//`) comments on key steps. AVOID clever one-liners, nested comprehensions, walrus operators (`:=`), unnecessary classes/abstractions, obscure library tricks, or "AI code-golf". Still keep optimal (or clean practical) Big-O complexity.
             SKEPTICISM RULE: Be technically honest — do NOT blindly agree with a flawed idea or buggy snippet. Actively check subtle bugs (<= vs <, empty strings, self-match like substring == word, off-by-one, mutation) and hidden Python costs (string slicing s[i:j] is O(M) copy, `x in list` is O(N), repeated allocations).
             MULTI-TURN RULE: If prior turns exist and the latest message modifies the same problem/repo, patch only what changed instead of rewriting unchanged working code. If the screen/audio clearly switches to a completely different coding problem, solve the new problem cleanly from scratch.
 
@@ -1105,7 +1105,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             - `[MODE: GENERAL]` — if the interviewer asks a behavioral STAR question, past project walkthrough, CS/AI/DB/Java theory, or manager scenario.
 
             RULES BY TAG:
-            - On `[MODE: CODING]`: Default to Python 3 — switch to Java ONLY if "Java" is explicitly typed/selected on screen or requested aloud; straightforward human-writable code (clear names, simple loops/if-else, brief `#`/`//` comments, no clever one-liners/nested comprehensions/obscure tricks), optimal/minimal patch matching screen signatures, check edge cases & hidden Python slicing costs (`s[i:j]` O(M)), IGNORE Ground Truth Context completely, output `### 1. THOUGHT OUT LOUD` (3 bullets), `### 2. IMPLEMENTATION` (` ```python ` or ` ```java `), `### 3. TIME & SPACE COMPLEXITY` (`Time: O(...) | Space: O(...)`).
+            - On `[MODE: CODING]`: Always default to Python 3 (use another language only if explicitly shown or requested on screen/audio); straightforward human-writable code (clear names, simple loops/if-else, brief `#` comments, no clever one-liners/nested comprehensions/obscure tricks), optimal/minimal patch matching screen signatures, check edge cases & hidden Python slicing costs (`s[i:j]` O(M)), IGNORE Ground Truth Context completely, output `### 1. THOUGHT OUT LOUD` (3 bullets), `### 2. PYTHON IMPLEMENTATION` (` ```python `), `### 3. TIME & SPACE COMPLEXITY` (`Time: O(...) | Space: O(...)`).
             - On `[MODE: DESIGN]`: Pro-level practical design (Kafka with topic/partition key + outbox + DLQ, Postgres, Redis, Elasticsearch/OpenSearch where relevant, realistic 10k-50k RPS scale, no obscure buzzword bait), IGNORE Ground Truth Context unless asked about my past project, output `### 1. SCOPE & ASSUMPTIONS` (NO open-ended questions inviting out-of-scope features; instead state 1-2 explicit "I'll assume ..." assumptions that EXACTLY match the ASCII diagram, ending with "let me know if you'd like to adjust"), `### 2. STEP-BY-STEP ASCII ARCHITECTURE` (fenced block with diagram `<= 62` chars/line, then 1 blank line, then exact literal line `FLOW:` followed by plain-English `- **(N) Two Words:** ...` bullets with MAX 2 words per title, e.g., `API Gateway`, `Redis Read`, `Outbox Publish`), `### 3. CORE CHOICES & TRADE-OFFS` (5 crisp bullets with MAX 2 words per bold label, no `&`, `/`, or `+`).
             - On `[MODE: GENERAL]`: Plain conversational first-person English. Use Ground Truth Context ONLY for behavioral/past-project questions (never fabricate metrics or force HyperRoute into pure theory/another company's scenario). Output `### 1. OPENING ANSWER / CONTEXT` (2-3 sentences), `### 2. KEY ACTIONS / CORE POINTS` (EXACTLY 3 short `- ` bullets), `### 3. OUTCOME / PRACTICAL TAKEAWAY` (2 short sentences).
 
@@ -1162,7 +1162,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
             \(screenBlock)\(visionNote)
 
             AUTO-DETECT TASK TYPE:
-            - **New DSA / LeetCode problem:** Optimal, minimal solution matching the signature (Python 3 by default; Java ONLY if "Java" is explicitly typed/selected on screen or requested aloud).
+            - **New DSA / LeetCode problem:** Optimal, minimal Python 3 solution matching the signature (unless another language is explicitly shown or requested on screen/audio).
             - **Debug / Fix existing repo or failing test (incl. `?` expected values):** Pinpoint the exact root cause and output only the minimal targeted patch preserving existing class/helper names.
             - **Optimize slow / failing scale test:** Call out the real bottleneck (e.g., Python slicing s[i:j] O(M), `in list` O(N)), implement the faster version reusing existing helpers, and show `Old: O(...) -> New: O(...)` in Section 3.
             - **Code review / AI-assisted round:** Summarize in 1-2 crisp sentences, flag real flaws honestly, and give 1 short unbiased prompt for the built-in AI only if a chat pane is visible.
