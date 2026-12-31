@@ -1931,7 +1931,6 @@ struct PythonSyntaxHighlighter {
                 <div><span class="hk">Opt + &darr;</span> / <span class="hk">&uarr;</span> : Scroll Down / Up</div>
                 <div><span class="hk">Opt + &larr;</span> / <span class="hk">&rarr;</span> : Nudge Left / Right</div>
                 <div><span class="hk">Opt + 5</span> / <span class="hk">6</span> : Snap Left / Right Edge</div>
-                <div><span class="hk">Opt + 7</span> / <span class="hk">8</span> : Snap Top-Left / Top-Right</div>
                 <div><span class="hk">Opt + Z</span> : Stealth Toggle</div>
                 <div><span class="hk">Opt + R</span> : Reset Session Buffer</div>
                 <div><span class="hk">Opt + Q</span> : Clean Quit App</div>
@@ -2672,14 +2671,13 @@ struct PythonSyntaxHighlighter {
         // Option + J or D      : Nudge HUD Down (-60px)
         // Option + 5           : Snap Left Edge
         // Option + 6           : Snap Right Edge (Default side)
-        // Option + 7           : Snap Top-Left Corner
-        // Option + 8           : Snap Top-Right Corner
+        // Option + 7 / 8       : Actively suppressed (prevents ¶ / • dead-key leaks)
         let binds: [(UInt32, Int)] = [
             (1, kVK_ANSI_S), (2, kVK_Return), (3, kVK_ANSI_1), (4, kVK_ANSI_2), (5, kVK_ANSI_3),
             (7, kVK_ANSI_Q), (8, kVK_ANSI_Z), (9, kVK_ANSI_I), (10, kVK_ANSI_R), (11, kVK_DownArrow), (12, kVK_UpArrow),
             (13, kVK_ANSI_LeftBracket), (14, kVK_ANSI_RightBracket), (15, kVK_ANSI_Minus), (16, kVK_ANSI_Equal),
             (17, kVK_LeftArrow), (18, kVK_RightArrow), (19, kVK_ANSI_H), (20, kVK_ANSI_L), (21, kVK_ANSI_K), (22, kVK_ANSI_J),
-            (23, kVK_ANSI_U), (24, kVK_ANSI_D), (25, kVK_ANSI_5), (26, kVK_ANSI_6), (27, kVK_ANSI_7), (28, kVK_ANSI_8)
+            (23, kVK_ANSI_U), (24, kVK_ANSI_D), (25, kVK_ANSI_5), (26, kVK_ANSI_6)
         ]
         for (id, code) in binds {
             var ref: EventHotKeyRef?
@@ -2726,8 +2724,6 @@ struct PythonSyntaxHighlighter {
         case 22, 24: moveWindow(dx: 0, dy: -60) // Opt + J or Opt + D (Down)
         case 25: snapToEdge(.left)              // Opt + 5
         case 26: snapToEdge(.right)             // Opt + 6
-        case 27: snapToCorner(.topLeft)         // Opt + 7
-        case 28: snapToCorner(.topRight)        // Opt + 8
         default: break
         }
     }
@@ -2774,19 +2770,6 @@ struct PythonSyntaxHighlighter {
         switch edge {
         case .left:  f.origin.x = s.minX + margin
         case .right: f.origin.x = s.maxX - f.width - margin
-        }
-        panel.setFrame(f, display: true, animate: false)
-    }
-
-    enum ScreenCorner { case topLeft, topRight, bottomLeft, bottomRight }
-    func snapToCorner(_ corner: ScreenCorner) {
-        guard let s = NSScreen.main?.visibleFrame else { return }
-        var f = panel.frame; let m: CGFloat = 20
-        switch corner {
-        case .topLeft:     f.origin = CGPoint(x: s.minX + m, y: s.maxY - f.height - m)
-        case .topRight:    f.origin = CGPoint(x: s.maxX - f.width - m, y: s.maxY - f.height - m)
-        case .bottomLeft:  f.origin = CGPoint(x: s.minX + m, y: s.minY + m)
-        case .bottomRight: f.origin = CGPoint(x: s.maxX - f.width - m, y: s.minY + m)
         }
         panel.setFrame(f, display: true, animate: false)
     }

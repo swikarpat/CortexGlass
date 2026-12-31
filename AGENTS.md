@@ -79,7 +79,7 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 | **Option + -** | Decrease Opacity (-0.20) | Lowers HUD window opacity in-place in 20% steps (100% -> 80% -> 60% -> 40% -> 20%) to read code/windows directly behind HUD. |
 | **Option + =** | Increase Opacity (+0.20) | Increases HUD window opacity in-place in 20% steps up to 100% solid Daylight glassmorphism. |
 | **Option + 1..3** | Mode Switch | `1` Behavioral/Projects/Concepts, `2` Coding/DSA (Python 3), `3` System Design. Always active and deterministic (`Opt + A` Auto Mode permanently removed). |
-| **Option + A / 4** | Suppressed | Actively swallowed via Carbon suppression matrix (`id: 9999`) so accidental taps never leak `å` or `¢` into editors. |
+| **Option + A / 4 / 7 / 8** | Suppressed | Actively swallowed via Carbon suppression matrix (`id: 9999`) so accidental taps never leak `å`, `¢`, `¶`, or `•` into editors. |
 | **Option + Z** | Stealth HUD Visibility Toggle | Instantly toggles the headless HUD between fully visible (at current opacity) and 100% alpha-transparent. |
 | **Option + R** | Reset Session & Buffers | Clears problem state, resets solve count to 0, flushes audio/OCR caches, restores HUD to READY state. |
 | **Option + Q** | Clean Quit Application | Cleanly stops capture, unlocks `/tmp/com.swikar.spatialhud.lock`, and terminates (`exit(0)`). *(`Option + O` stays suppressed.)* |
@@ -388,6 +388,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Status**: Accepted & Implemented *(supersedes ADR-032 and the Auto toggle in ADR-033)*
 * **Decision**: Completely removed `Mode.auto`, `autoModeEnabled`, `lastResolvedMode`, `toggleAutoMode()`, `classifyTurnLocally(spoken:ocr:)`, `extractAutoModeAndStrip(raw:)`, the `.auto` system/user prompts, `Opt + A` hotkey binding (`id: 29`), and all Auto Mode UI/JS branches (`window.__isAuto`, `isAutoJS`, `renderIdleHUD`/`renderRecordingHUD` auto branches) from `SpatialHUD.swift`. Kept `kVK_ANSI_A` inside `allCandidateKeys` so accidental `Opt + A` presses remain actively swallowed by Carbon (`id: 9999`, preventing `å` leaks).
 * **Engineering Rationale**: Short 1-sentence interview prompts and live context switches caused sticky `lastResolvedMode` lock-ins, broad phrase false positives, and background-OCR hijacks in `classifyTurnLocally`. Explicit `Opt + 1 / 2 / 3` mode selection gives deterministic 100% predictability, eliminates ~45 lines of prompt overhead, and simplifies `SpatialHUD.swift`.
+
+### ADR-052: Permanent Removal of `Opt + 7 / 8` Corner Snap Shortcuts
+* **Status**: Accepted & Implemented
+* **Decision**: Removed `Opt + 7` (`id: 27`, `kVK_ANSI_7`) and `Opt + 8` (`id: 28`, `kVK_ANSI_8`) from `binds`, `handleKey(_:)`, and the `renderIdleHUD()` shortcut grid in `SpatialHUD.swift`, and removed the unused `ScreenCorner` enum and `snapToCorner(_:)` helper. Kept `kVK_ANSI_7` and `kVK_ANSI_8` in `allCandidateKeys` so accidental taps remain actively swallowed by Carbon (`id: 9999`, preventing `¶` / `•` leaks).
+* **Engineering Rationale**: Reduces unnecessary shortcut clutter; `Opt + 5 / 6` (left/right edge snap), `Opt + [ / ]` (scaling), arrow nudging, and header dragging already cover all HUD placement needs.
 
 ---
 
