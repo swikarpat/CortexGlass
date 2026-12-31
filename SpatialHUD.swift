@@ -427,13 +427,27 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         updateBorder()
         if !isSolving && !isSessionRecording {
             renderIdleHUD()
-        } else if isSessionRecording && !isSolving {
+        } else if isSessionRecording && !isSolving && !hasShownAnswer {
             renderRecordingHUD()
+        } else if !isSolving {
+            // Keep visible answer intact during continuous listening; update header title + badge color in place
+            let rgb = mode.cssRGB
+            let badgeStyle = modeBadgeStyle(for: mode)
+            let js = """
+            (function(){
+                var b = document.getElementById('brand-title');
+                if (b) b.setAttribute('style', 'color: rgb(\(rgb));');
+                var m = document.getElementById('mode-badge');
+                if (m) { m.textContent = '\(mode.tag)'; m.setAttribute('style', '\(badgeStyle)'); }
+            })();
+            """
+            webView.evaluateJavaScript(js, completionHandler: nil)
         }
     }
 
-    // Manual Session Recording State, 10s Pre-Roll Buffer & Multi-Turn Counter
+    // Continuous Session Listening State (Option B: 1-hr rolling background transcript)
     var isSessionRecording: Bool = false
+    var hasShownAnswer: Bool = false
     var isAudioListening = true
     var speechDuration: Double = 0
     var silenceDuration: Double = 0
@@ -441,6 +455,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
     var audioSamples: [Float] = []
     var preRollBuffer: [Float] = []
     let audioQueue = DispatchQueue(label: "com.swikar.audio.q", qos: .userInteractive)
+    let whisperQueue = DispatchQueue(label: "com.swikar.whisper.q", qos: .userInitiated)
+    let transcriptQueue = DispatchQueue(label: "com.swikar.transcript.q")
+    var earlierSessionTranscript: String = ""
+    var pendingTurnTranscript: String = ""
+    var transcriptEpoch: UInt64 = 0
+    let maxEarlierTranscriptChars = 40_000
+    let maxCodingEarlierTranscriptChars = 2_500
+    var chunkTimer: DispatchSourceTimer?
     var solveCount: Int = 0
 
     var isScreenWatching = false
@@ -509,10 +531,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
     // Dynamic Border Visual Feedback:
     func updateBorder() {
         let isDaylight = AppDelegate.isDaylightTheme()
-        if isSessionRecording {
+        if isSessionRecording && !hasShownAnswer {
             panel.contentView?.layer?.borderColor = isDaylight ?
                 NSColor(red: 0.88, green: 0.20, blue: 0.15, alpha: 1.0).cgColor :
-                NSColor(red: 0.95, green: 0.35, blue: 0.15, alpha: 1.0).cgColor // ACTIVE RECORDING
+                NSColor(red: 0.95, green: 0.35, blue: 0.15, alpha: 1.0).cgColor // ACTIVE INITIAL RECORDING
             panel.contentView?.layer?.borderWidth = 2.5
         } else if isSolving {
             panel.contentView?.layer?.borderColor = isDaylight ?
@@ -540,11 +562,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         print(panel.isInteractive ? "🖱️ Mouse Control ACTIVE (Zero Focus Theft: CoderPad remains 100% focused)" : "🔒 Locked Stealth Click-Through Active")
     }
 
-    // Option + R : Reset session buffers, multi-turn history, and clear HUD
+    // Option + R : Reset session buffers, 1-hr transcript, multi-turn history, stop continuous listening & clear HUD
     func resetRound() {
         GeminiRESTEngine.shared.cancel()
+        stopChunkTimer()
         questionBuffer = ""
         isSessionRecording = false
+        hasShownAnswer = false
         isSolving = false
         solveStartTime = nil
         solveCount = 0
@@ -552,6 +576,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         isAwaitingStreamDOM = false
         pendingFinalRender = nil
         conversationHistory.removeAll()
+        transcriptQueue.sync {
+            transcriptEpoch &+= 1
+            earlierSessionTranscript = ""
+            pendingTurnTranscript = ""
+        }
         audioQueue.sync {
             audioSamples.removeAll()
             preRollBuffer.removeAll()
@@ -563,10 +592,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         capturedPageOCR = ""
         lastCapturedImageHash = nil
         screenDebounceWorkItem?.cancel()
-        try? FileManager.default.removeItem(atPath: "/tmp/cortex_audio_stream.wav")
+        if let files = try? FileManager.default.contentsOfDirectory(atPath: "/tmp") {
+            for f in files where f.hasPrefix("cortex_audio_") && f.hasSuffix(".wav") {
+                try? FileManager.default.removeItem(atPath: "/tmp/\(f)")
+            }
+        }
 
         renderIdleHUD()
-        print("🔄 Session context, conversation history, audio buffers, and screen caches cleanly purged.")
+        print("🔄 Session context, 1-hr transcript, conversation history, audio buffers, and screen caches cleanly purged.")
         updateBorder()
     }
 
@@ -690,6 +723,67 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         }
     }
 
+    nonisolated static func computeRMS(_ samples: [Float]) -> Float {
+        guard !samples.isEmpty else { return 0 }
+        var sumSq: Float = 0
+        for s in samples { sumSq += s * s }
+        return sqrtf(sumSq / Float(samples.count))
+    }
+
+    nonisolated static func trimTranscript(_ text: String, maxChars: Int) -> String {
+        guard text.count > maxChars else { return text }
+        let suffix = String(text.suffix(maxChars))
+        if let nl = suffix.firstIndex(of: "\n") {
+            return String(suffix[suffix.index(after: nl)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let sp = suffix.firstIndex(of: " ") {
+            return String(suffix[suffix.index(after: sp)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return suffix
+    }
+
+    func startChunkTimer() {
+        stopChunkTimer()
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        timer.schedule(deadline: .now() + 30.0, repeating: 30.0)
+        timer.setEventHandler { [weak self] in
+            self?.flushBackgroundAudioChunk()
+        }
+        chunkTimer = timer
+        timer.resume()
+    }
+
+    func stopChunkTimer() {
+        chunkTimer?.cancel()
+        chunkTimer = nil
+    }
+
+    func flushBackgroundAudioChunk() {
+        guard isSessionRecording, !isSolving else { return }
+        var chunk: [Float] = []
+        audioQueue.sync {
+            guard self.audioSamples.count >= 16000 * 5 else { return }
+            chunk = self.audioSamples
+            self.audioSamples.removeAll()
+        }
+        guard !chunk.isEmpty else { return }
+        // RMS silence gate: skip silent stretches (e.g., solo assessments) — 0% CPU, zero phantom text
+        guard AppDelegate.computeRMS(chunk) >= 0.005 else { return }
+        let epoch = transcriptQueue.sync { self.transcriptEpoch }
+
+        whisperQueue.async { [weak self] in
+            guard let self = self else { return }
+            let text = AppDelegate.transcribeSamples(chunk)
+            guard !text.isEmpty else { return }
+            self.transcriptQueue.sync {
+                guard self.transcriptEpoch == epoch else { return }
+                let joined = self.pendingTurnTranscript.isEmpty ? text : "\(self.pendingTurnTranscript) \(text)"
+                self.pendingTurnTranscript = AppDelegate.trimTranscript(joined, maxChars: self.maxEarlierTranscriptChars)
+            }
+            print("📝 Background chunk transcribed (\(text.count) chars)")
+        }
+    }
+
     nonisolated static func transcribeSamples(_ samples: [Float]) -> String {
         var pcm = Data()
         pcm.reserveCapacity(samples.count * 2)
@@ -698,8 +792,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
             withUnsafeBytes(of: iv) { pcm.append(contentsOf: $0) }
         }
 
+        let tmpPath = "/tmp/cortex_audio_\(UUID().uuidString).wav"
+        let tmpURL = URL(fileURLWithPath: tmpPath)
+        defer { try? FileManager.default.removeItem(at: tmpURL) }
+
         let wav = makeWav(size: pcm.count) + pcm
-        try? wav.write(to: URL(fileURLWithPath: "/tmp/cortex_audio_stream.wav"))
+        try? wav.write(to: tmpURL)
 
         let whisperPaths = [
             "/usr/local/bin/whisper-engine/whisper-cli",
@@ -716,7 +814,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
 
         let p = Process()
         p.executableURL = URL(fileURLWithPath: whisperBin)
-        p.arguments = ["-m", modelBin, "-f", "/tmp/cortex_audio_stream.wav", "--no-timestamps", "-nt", "-t", "8"]
+        p.arguments = ["-m", modelBin, "-f", tmpPath, "--no-timestamps", "-nt", "-t", "8"]
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = Pipe()
@@ -725,8 +823,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         p.waitUntilExit()
 
         guard let txt = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) else { return "" }
-        let cleaned = txt.replacingOccurrences(of: "[BLANK_AUDIO]", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if cleaned.lowercased() == "you" || cleaned.lowercased() == "thank you" || cleaned.lowercased() == "." {
+        let cleaned = txt
+            .replacingOccurrences(of: "[BLANK_AUDIO]", with: "")
+            .replacingOccurrences(of: "[silence]", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: "(silence)", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: "[music]", with: "", options: .caseInsensitive)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let low = cleaned.lowercased()
+        let junk: Set<String> = ["you", "you.", "thank you", "thank you.", "thanks for watching.", "bye.", ".", "(no audio)"]
+        if low.isEmpty || junk.contains(low) {
             return ""
         }
         return cleaned
@@ -982,10 +1087,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         return sys
     }
 
-    func buildUserPrompt(mode: Mode, spokenInput: String, screenContext: String, isFollowUp: Bool, imageCount: Int) -> String {
+    func buildUserPrompt(mode: Mode, spokenInput: String, earlierTranscript: String, screenContext: String, isFollowUp: Bool, imageCount: Int) -> String {
         let spokenBlock = spokenInput.isEmpty
             ? "NO NEW SPOKEN AUDIO CAPTURED FOR THIS TURN (rely on the screen state and prior conversation)."
             : "\"\(spokenInput)\""
+        let scopedEarlier: String
+        if mode == .coding {
+            scopedEarlier = AppDelegate.trimTranscript(earlierTranscript, maxChars: maxCodingEarlierTranscriptChars)
+        } else {
+            scopedEarlier = earlierTranscript
+        }
+        let earlierBlock = scopedEarlier.isEmpty
+            ? ""
+            : "\nEARLIER INTERVIEW TRANSCRIPT (Context only — DO NOT re-answer old questions; use only for requirements, constraints, names, and continuity):\n\"\(scopedEarlier)\"\n"
         let screenBlock = screenContext.isEmpty ? "(No OCR text detected)" : screenContext
         let visionNote: String
         if imageCount > 1 {
@@ -1014,7 +1128,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
                 : "# Clean Python 3 solution OR minimal targeted patch reusing existing repo helpers"
             return """
             \(isFollowUp ? "FOLLOW-UP OR NEW CODING TURN." : "AUTO-DETECT CODING TASK (New Problem / Bug Fix / Optimization / Code Review).")
-            \(label):
+            \(earlierBlock)\(label):
             \(spokenBlock)
 
             CURRENT SCREEN / CODERPAD / REPO OCR:
@@ -1047,7 +1161,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
             if isFollowUp {
                 return """
                 FOLLOW-UP / AMENDMENT TO PREVIOUS SYSTEM DESIGN.
-                INTERVIEWER UPDATE: \(spokenBlock)
+                \(earlierBlock)INTERVIEWER UPDATE (answer THIS): \(spokenBlock)
                 CURRENT SCREEN CONTEXT:
                 \(screenBlock)\(visionNote)
 
@@ -1079,7 +1193,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
                 """
             }
             return """
-            SYSTEM DESIGN SCENARIO: \(spokenBlock)
+            \(earlierBlock)SYSTEM DESIGN SCENARIO (answer THIS): \(spokenBlock)
             SCREEN CONTEXT:
             \(screenBlock)\(visionNote)
 
@@ -1143,7 +1257,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
             if isFollowUp {
                 return """
                 FOLLOW-UP TO PREVIOUS BEHAVIORAL, PROJECT, OR CONCEPT DISCUSSION.
-                INTERVIEWER FOLLOW-UP: \(spokenBlock)
+                \(earlierBlock)INTERVIEWER FOLLOW-UP (answer THIS): \(spokenBlock)
                 SCREEN CONTEXT:
                 \(screenBlock)\(visionNote)
 
@@ -1167,7 +1281,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
                 """
             }
             return """
-            BEHAVIORAL, PROJECT, OR CONCEPT QUERY: \(spokenBlock)
+            \(earlierBlock)BEHAVIORAL, PROJECT, OR CONCEPT QUERY (answer THIS): \(spokenBlock)
             SCREEN CONTEXT:
             \(screenBlock)\(visionNote)
 
@@ -1252,19 +1366,26 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         }
 
         if isSessionRecording {
-            // Repeat Opt + S while recording: stitch another scrolled page without wiping audio!
+            // Repeat Opt + S while continuously listening: stitch another scrolled page without wiping audio!
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
                 let extra = await self.captureScreenContext()
                 self.appendCapturedSnapshot(extra)
-                self.renderRecordingHUD()
+                if !self.hasShownAnswer && !self.isSolving {
+                    self.renderRecordingHUD()
+                } else {
+                    let count = self.capturedPageImages.count
+                    let liveSuffix = " • 🎙️ Live • 📸 \(count)p"
+                    self.webView.evaluateJavaScript("(function(){var el=document.getElementById('footer-left'); if(el){var base=el.textContent.split(' • 🎙️ Live')[0]; el.textContent=base+'\(liveSuffix)';}})();", completionHandler: nil)
+                }
                 let totalKB = self.capturedPageImages.reduce(0) { $0 + $1.count } / 1024
-                print("📸 Stitched page \(self.capturedPageImages.count) (\(self.capturedPageOCR.count) chars OCR, \(totalKB) KB total JPEG)")
+                print("📸 Stitched page \(self.capturedPageImages.count) (\(self.capturedPageOCR.count) chars OCR, \(totalKB) KB total JPEG) — audio still live")
             }
             return
         }
 
         isSessionRecording = true
+        hasShownAnswer = false
         isSolving = false
         capturedPageImages.removeAll()
         capturedPageOCR = ""
@@ -1275,6 +1396,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
             speechDuration = Double(audioSamples.count) / 16000.0
             silenceDuration = 0
         }
+        startChunkTimer()
 
         self.updateBorder()
         self.renderRecordingHUD()
@@ -1282,24 +1404,28 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
             guard let self = self else { return }
             let baseline = await self.captureScreenContext()
             self.appendCapturedSnapshot(baseline)
-            if self.isSessionRecording {
+            if self.isSessionRecording && !self.hasShownAnswer && !self.isSolving {
                 self.renderRecordingHUD()
             }
             let totalKB = self.capturedPageImages.reduce(0) { $0 + $1.count } / 1024
             print("📸 Baseline page \(self.capturedPageImages.count) captured (\(self.capturedPageOCR.count) chars OCR, \(totalKB) KB JPEG)")
         }
-        print("🎙️ Session Recording STARTED (Listening & Watching — tap Opt+S again while scrolling for multi-page capture)...")
+        print("🎙️ Continuous 1-Hr Listening STARTED (background 30s chunking ON; tap Opt+Return anytime, Opt+S to stitch extra pages, Opt+R to stop/reset)...")
     }
 
     func stopSessionAndSolve() {
         let t0 = Date()
         self.solveStartTime = t0
         self.isSolving = true
-        self.isSessionRecording = false
+        let keepListening = self.isSessionRecording
+        if keepListening {
+            self.hasShownAnswer = true
+        }
         self.pendingFinalRender = nil
         self.updateBorder()
         self.renderSolvingHUD()
 
+        let epoch = transcriptQueue.sync { self.transcriptEpoch }
         var samplesToProcess: [Float] = []
         audioQueue.sync {
             samplesToProcess = self.audioSamples
@@ -1311,16 +1437,40 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         let samples = samplesToProcess
         Task { @MainActor [weak self] in
             guard let self = self else { return }
-            // Step 1: Simultaneously run Whisper on accumulated audio and capture screen OCR + JPEG
-            async let whisperTask: (text: String, dur: Double) = Task.detached(priority: .userInitiated) { () -> (String, Double) in
+            // Step 1: Simultaneously finalize Whisper transcript (serialized after any active 30s chunk) and capture screen OCR + JPEG
+            async let whisperTask: (latest: String, earlier: String, dur: Double) = withCheckedContinuation { cont in
                 let tStart = Date()
-                if samples.count >= 3200 {
-                    let res = AppDelegate.transcribeSamples(samples)
-                    return (res, Date().timeIntervalSince(tStart))
-                } else {
-                    return ("", 0.0)
+                self.whisperQueue.async { [weak self] in
+                    guard let self = self else {
+                        cont.resume(returning: ("", "", 0.0))
+                        return
+                    }
+                    var tailText = ""
+                    if samples.count >= 3200 && AppDelegate.computeRMS(samples) >= 0.005 {
+                        tailText = AppDelegate.transcribeSamples(samples)
+                    }
+                    var latestOut = ""
+                    var earlierOut = ""
+                    self.transcriptQueue.sync {
+                        if self.transcriptEpoch == epoch {
+                            earlierOut = self.earlierSessionTranscript
+                            if self.pendingTurnTranscript.isEmpty {
+                                latestOut = tailText
+                            } else if tailText.isEmpty {
+                                latestOut = self.pendingTurnTranscript
+                            } else {
+                                latestOut = "\(self.pendingTurnTranscript) \(tailText)"
+                            }
+                            if !latestOut.isEmpty {
+                                let merged = earlierOut.isEmpty ? latestOut : "\(earlierOut)\n\(latestOut)"
+                                self.earlierSessionTranscript = AppDelegate.trimTranscript(merged, maxChars: self.maxEarlierTranscriptChars)
+                            }
+                            self.pendingTurnTranscript = ""
+                        }
+                    }
+                    cont.resume(returning: (latestOut, earlierOut, Date().timeIntervalSince(tStart)))
                 }
-            }.value
+            }
 
             let tOcrStart = Date()
             async let screenTask: (snapshot: ScreenSnapshot, dur: Double) = {
@@ -1331,12 +1481,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
             let (whisperRes, screenRes) = await (whisperTask, screenTask)
 
             // Never reuse stale questionBuffer from a previous round when no new audio was captured
-            let spoken = whisperRes.text
-            self.questionBuffer = whisperRes.text
+            let spoken = whisperRes.latest
+            let earlierTranscript = whisperRes.earlier
+            self.questionBuffer = whisperRes.latest
             if !spoken.isEmpty {
-                print("⏱️ [\(String(format: "%.3f", Date().timeIntervalSince(t0)))s] Whisper Transcription: \"\(spoken)\" (took \(String(format: "%.3f", whisperRes.dur))s)")
+                print("⏱️ [\(String(format: "%.3f", Date().timeIntervalSince(t0)))s] Whisper Turn Audio: \"\(spoken)\" (earlier ctx: \(earlierTranscript.count) chars, tail took \(String(format: "%.3f", whisperRes.dur))s)")
             } else {
-                print("⏱️ [\(String(format: "%.3f", Date().timeIntervalSince(t0)))s] Whisper: No new audio this turn (took \(String(format: "%.3f", whisperRes.dur))s)")
+                print("⏱️ [\(String(format: "%.3f", Date().timeIntervalSince(t0)))s] Whisper: No new audio this turn (earlier ctx: \(earlierTranscript.count) chars, took \(String(format: "%.3f", whisperRes.dur))s)")
             }
 
             // Merge final current screen with any pages stitched via repeated Opt + S taps
@@ -1369,6 +1520,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
             let userPrompt = self.buildUserPrompt(
                 mode: routedMode,
                 spokenInput: spoken,
+                earlierTranscript: earlierTranscript,
                 screenContext: screenContext,
                 isFollowUp: isFollowUp,
                 imageCount: turnImages.count
@@ -1918,7 +2070,7 @@ struct PythonSyntaxHighlighter {
                 \(modeRowsHtml)
             </div>
             <div style="font-size: 11.5px; color: var(--text-muted);">
-                Press <span class="hk">Opt + S</span> → <span class="hk">Opt + Return</span> to capture and solve.
+                Press <span class="hk">Opt + S</span> once to start continuous listening, then <span class="hk">Opt + Return</span> anytime (repeat <span class="hk">Opt + S</span> to stitch pages).
             </div>
         </div>
         """
@@ -2408,6 +2560,7 @@ struct PythonSyntaxHighlighter {
         let slots = buildCardSlots(mode: mode, rawText: rawText)
         let isCodeMode = (mode == .coding || mode == .systemDesign)
         let rgb = mode.cssRGB
+        let liveBadge = isSessionRecording ? " • 🎙️ Live" : ""
         let payload: [String: String] = [
             "badge": "\(mode.tag) • \(roundLabel)",
             "badgeStyle": modeBadgeStyle(for: mode),
@@ -2422,7 +2575,7 @@ struct PythonSyntaxHighlighter {
             "codeSlotHtml": slots.codeSlotHtml,
             "complexitySlotHtml": slots.complexitySlotHtml,
             "rawCode": slots.rawCode,
-            "footerLeft": modelName,
+            "footerLeft": "\(modelName)\(liveBadge)",
             "footerRight": "<span class=\"hk\">Opt+Down/Up</span> Scroll • <span class=\"hk\">Opt+Left/Right</span> Move • <span class=\"hk\">Opt+[/]</span> Resize"
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: payload),
@@ -2503,10 +2656,11 @@ struct PythonSyntaxHighlighter {
         </script>
         """
 
+        let liveBadge = isSessionRecording ? " • 🎙️ Live" : ""
         renderHUD(
             badge: "\(mode.tag) • \(roundLabel)",
             body: "\(speechHtml)\n\(codeHtml)\n\(complexityHtml)",
-            footerLeft: modelName,
+            footerLeft: "\(modelName)\(liveBadge)",
             footerRight: "<span class=\"hk\">Opt+Down/Up</span> Scroll • <span class=\"hk\">Opt+Left/Right</span> Move • <span class=\"hk\">Opt+[/]</span> Resize",
             scripts: scripts,
             accentMode: mode
