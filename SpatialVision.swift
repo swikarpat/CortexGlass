@@ -16,43 +16,67 @@ if lock == -1 || flock(lock, LOCK_EX | LOCK_NB) != 0 { exit(0) }
 // 2. State Machine Definition
 // ============================================================================
 enum PillState {
-    case idle, analyzing, preparing, typing, done, evaluating, diagnosticReady, error(String)
+    case idle
+    case captured(Int)
+    case analyzing(Int)
+    case solutionReady
+    case evaluating
+    case diagnosticReady
+    case error(String)
 
     var meta: (badge: String, sub: String, icon: String, color: NSColor) {
         let amber = NSColor(red: 0.98, green: 0.65, blue: 0.12, alpha: 0.95)
         let cyan = NSColor(red: 0.15, green: 0.85, blue: 0.95, alpha: 1.0)
+        let green = NSColor(red: 0.10, green: 0.88, blue: 0.52, alpha: 1.0)
         switch self {
-        case .idle:            return ("READY", "[Opt+S to Solve]", "●", NSColor(white: 0.45, alpha: 0.85))
-        case .analyzing:       return ("ANALYZING", "[Vision OCR + LLM]", "⚡", amber)
-        case .preparing:       return ("PREPARING...", "[Deliberating 4s...]", "🤔", amber)
-        case .typing:          return ("TYPING...", "[DO NOT TOUCH KB/MOUSE]", "⌨️", NSColor(red: 0.15, green: 0.78, blue: 0.98, alpha: 0.95))
-        case .done:            return ("DONE - RUN TESTS", "[Click Run & Submit manually]", "🚀", NSColor(red: 0.05, green: 0.92, blue: 0.45, alpha: 1.0))
-        case .evaluating:      return ("DIAGNOSING", "[Analyzing Test Output...]", "⚠️", amber)
-        case .diagnosticReady: return ("FIX READY", "[Opt+Z to Hide]", "👉", cyan)
-        case .error(let msg):  return (msg.isEmpty ? "ERROR" : msg, "[Opt+R to Reset]", "❌", NSColor(red: 0.95, green: 0.15, blue: 0.15, alpha: 1.0))
+        case .idle:
+            return ("READY", "[Opt+C Capture | Opt+S Solve]", "●", NSColor(white: 0.55, alpha: 0.90))
+        case .captured(let n):
+            let s = n == 1 ? "1 PAGE" : "\(n) PAGES"
+            return ("CAPTURED \(s)", "[Scroll+Opt+C | Opt+S Solve]", "📸", cyan)
+        case .analyzing(let n):
+            let s = n == 1 ? "1 page" : "\(n) pages"
+            return ("SOLVING...", "[OCR + \(s) -> Gemini]", "⚡", amber)
+        case .solutionReady:
+            return ("SOLUTION READY", "[Opt+T Fix | Opt+Z Hide]", "✅", green)
+        case .evaluating:
+            return ("DIAGNOSING...", "[Reading Console & Code]", "⚠️", amber)
+        case .diagnosticReady:
+            return ("FIX READY", "[Opt+Z Hide | Opt+R Reset]", "🛠️", cyan)
+        case .error(let msg):
+            return (msg.isEmpty ? "ERROR" : msg, "[Opt+R to Reset]", "❌", NSColor(red: 0.95, green: 0.20, blue: 0.20, alpha: 1.0))
         }
     }
 }
 
 // ============================================================================
-// 3. Undetectable Micro-HUD Pill View & Panel
+// 3. Stealth Micro-HUD Status Pill (Top-Center)
 // ============================================================================
 class PillContentView: NSView {
     private let iconLabel = NSTextField(labelWithString: "●")
     private let titleLabel = NSTextField(labelWithString: "READY")
-    private let hintLabel = NSTextField(labelWithString: "[Opt+S to Solve]")
+    private let hintLabel = NSTextField(labelWithString: "[Opt+C Capture | Opt+S Solve]")
     var currentState: PillState = .idle
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        wantsLayer = true; layer?.cornerRadius = 20; layer?.masksToBounds = true; layer?.borderWidth = 1.8
-        layer?.backgroundColor = NSColor(red: 0.06, green: 0.08, blue: 0.12, alpha: 0.92).cgColor
-        for (lbl, f, r) in [(iconLabel, NSFont.systemFont(ofSize: 13, weight: .bold), NSRect(x: 10, y: 11, width: 22, height: 20)),
-                            (titleLabel, NSFont.monospacedSystemFont(ofSize: 11, weight: .heavy), NSRect(x: 34, y: 20, width: 220, height: 16)),
-                            (hintLabel, NSFont.monospacedSystemFont(ofSize: 9.5, weight: .medium), NSRect(x: 34, y: 6, width: 220, height: 14))] {
-            lbl.font = f; lbl.frame = r; addSubview(lbl)
+        wantsLayer = true
+        layer?.cornerRadius = 20
+        layer?.masksToBounds = true
+        layer?.borderWidth = 1.8
+        layer?.backgroundColor = NSColor(red: 0.06, green: 0.08, blue: 0.13, alpha: 0.92).cgColor
+        for (lbl, f, r) in [
+            (iconLabel, NSFont.systemFont(ofSize: 13, weight: .bold), NSRect(x: 10, y: 11, width: 24, height: 20)),
+            (titleLabel, NSFont.monospacedSystemFont(ofSize: 11, weight: .heavy), NSRect(x: 36, y: 20, width: 230, height: 16)),
+            (hintLabel, NSFont.monospacedSystemFont(ofSize: 9.5, weight: .medium), NSRect(x: 36, y: 6, width: 230, height: 14))
+        ] {
+            lbl.font = f
+            lbl.frame = r
+            addSubview(lbl)
         }
-        iconLabel.alignment = .center; titleLabel.textColor = .white; hintLabel.textColor = NSColor(white: 0.72, alpha: 0.9)
+        iconLabel.alignment = .center
+        titleLabel.textColor = .white
+        hintLabel.textColor = NSColor(white: 0.72, alpha: 0.9)
         applyState(.idle)
     }
 
@@ -61,354 +85,90 @@ class PillContentView: NSView {
     func applyState(_ state: PillState) {
         currentState = state
         let m = state.meta
-        iconLabel.stringValue = m.icon; titleLabel.stringValue = m.badge
-        titleLabel.textColor = (m.badge == "READY") ? NSColor(white: 0.85, alpha: 1) : m.color
-        hintLabel.stringValue = m.sub; layer?.borderColor = m.color.cgColor
+        iconLabel.stringValue = m.icon
+        titleLabel.stringValue = m.badge
+        titleLabel.textColor = (m.badge == "READY") ? NSColor(white: 0.90, alpha: 1) : m.color
+        hintLabel.stringValue = m.sub
+        layer?.borderColor = m.color.cgColor
     }
 }
 
 class PillPanel: NSPanel {
     init(rect: NSRect) {
         super.init(contentRect: rect, styleMask: [.nonactivatingPanel, .fullSizeContentView], backing: .buffered, defer: false)
-        sharingType = .none; level = .floating; collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        isOpaque = false; backgroundColor = .clear; ignoresMouseEvents = true; hasShadow = false
+        sharingType = .none
+        level = .floating
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        isOpaque = false
+        backgroundColor = .clear
+        ignoresMouseEvents = true
+        hasShadow = false
     }
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }
 
 // ============================================================================
-// 4. Undetectable Hardware-Level Spatial Panel (Diagnostics Window)
+// 4. Stealth Right-Half Spatial Panel (Zero Focus Theft)
 // ============================================================================
 class SpatialPanel: NSPanel {
     var isInteractive = false
 
     init(rect: NSRect) {
         super.init(contentRect: rect, styleMask: [.nonactivatingPanel, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        sharingType = .none; level = .floating; collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        isOpaque = false; backgroundColor = .clear; ignoresMouseEvents = true; isMovableByWindowBackground = true
-        contentView?.wantsLayer = true; contentView?.layer?.cornerRadius = 14; contentView?.layer?.masksToBounds = true
+        sharingType = .none
+        level = .floating
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        ignoresMouseEvents = true
+        isMovableByWindowBackground = true
+        contentView?.wantsLayer = true
+        contentView?.layer?.cornerRadius = 14
+        contentView?.layer?.masksToBounds = true
         contentView?.layer?.borderWidth = 2.0
-        contentView?.layer?.borderColor = NSColor(red: 0.15, green: 0.85, blue: 0.95, alpha: 0.85).cgColor
-        contentView?.layer?.backgroundColor = NSColor(red: 0.07, green: 0.09, blue: 0.13, alpha: 0.95).cgColor
+        contentView?.layer?.borderColor = NSColor(red: 0.22, green: 0.74, blue: 0.97, alpha: 0.85).cgColor
+        contentView?.layer?.backgroundColor = NSColor(red: 0.05, green: 0.08, blue: 0.14, alpha: 0.95).cgColor
     }
-    override var canBecomeKey: Bool { isInteractive }
-    override var canBecomeMain: Bool { isInteractive }
+
+    // Never become Key/Main window so assessment browser tabs never trigger blur events.
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
 }
 
 // ============================================================================
-// 5. Biometric Typer (Authentic Human Cognitive Simulation & Pure Arrow Navigation)
+// 5. Multi-Page Screen Capture (Stitched Vision OCR + Resized JPEGs)
 // ============================================================================
-struct IntentionalMistake {
-    let flawedLine: String
-    let mistakeCharsToBackspace: Int
-    let correctionToType: String
-}
-
-class BiometricTyper {
-    static let shared = BiometricTyper()
-    private let lock = NSLock()
-    private var _isCancelled = false
-    private let workQueue = DispatchQueue(label: "com.swikar.spatialvision.typer.q", qos: .userInteractive)
-
-    var isCancelled: Bool {
-        get { lock.lock(); defer { lock.unlock() }; return _isCancelled }
-        set { lock.lock(); _isCancelled = newValue; lock.unlock() }
-    }
-
-    func cancel() { isCancelled = true }
-
-    func interruptibleSleep(microseconds: useconds_t) -> Bool {
-        var remaining = microseconds
-        while remaining > 0 {
-            if isCancelled { return false }
-            let step = min(remaining, 15_000)
-            usleep(step); remaining -= step
-        }
-        return !isCancelled
-    }
-
-    func sleepSec(_ r: ClosedRange<Double>) -> Bool { interruptibleSleep(microseconds: useconds_t(Double.random(in: r) * 1_000_000)) }
-    func sleepMs(_ r: ClosedRange<Int>) -> Bool { interruptibleSleep(microseconds: useconds_t(Int.random(in: r) * 1_000)) }
-    func sleepUsec(_ u: useconds_t) -> Bool { interruptibleSleep(microseconds: u) }
-
-    private func notifyProgress(_ state: PillState, callback: @escaping (PillState) -> Void) {
-        DispatchQueue.main.async { callback(state) }
-    }
-
-    func sampleGaussianIKI() -> useconds_t {
-        let u1 = max(1e-6, Double.random(in: 0.0...1.0)), u2 = Double.random(in: 0.0...1.0)
-        let z = sqrt(-2.0 * log(u1)) * cos(2.0 * .pi * u2)
-        return useconds_t(max(150.0, min(480.0, 290.0 + z * 75.0)) * 1000.0)
-    }
-
-    private func adjacentTypoKey(for c: Character) -> Character {
-        let adj: [Character: String] = [
-            "a": "sqw", "b": "vng", "c": "xdf", "d": "serf", "e": "wsdr", "f": "drtg", "g": "ftyh", "h": "gyuj",
-            "i": "ujko", "j": "huik", "k": "jiol", "l": "kop", "m": "njk", "n": "bhjm", "o": "iklp", "p": "ol",
-            "q": "wa", "r": "edft", "s": "awed", "t": "rfgy", "u": "yhji", "v": "cfgb", "w": "qase", "x": "zsdc",
-            "y": "tghu", "z": "asx"
-        ]
-        guard let match = adj[Character(c.lowercased())]?.randomElement() else { return "e" }
-        return c.isUppercase ? Character(match.uppercased()) : match
-    }
-
-    func postKey(code: CGKeyCode = 0, flags: CGEventFlags = [], char: Character? = nil, us: ClosedRange<Int> = 14000...25000) {
-        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
-              let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) else { return }
-        down.flags = flags; up.flags = []
-        if let char = char {
-            var u = Array(String(char).utf16)
-            down.keyboardSetUnicodeString(stringLength: u.count, unicodeString: &u)
-            up.keyboardSetUnicodeString(stringLength: u.count, unicodeString: &u)
-        }
-        down.post(tap: .cghidEventTap); _ = interruptibleSleep(microseconds: useconds_t(Int.random(in: us)))
-        up.post(tap: .cghidEventTap)
-    }
-
-    func postUnicodeChar(_ char: Character) { postKey(char: char, us: 14000...24000) }
-    func postVirtualKey(code: CGKeyCode, flags: CGEventFlags = []) { postKey(code: code, flags: flags, us: 14000...25000) }
-
-    func backspace(count: Int) {
-        for _ in 0..<count {
-            if isCancelled { break }
-            postVirtualKey(code: 51); _ = sleepMs(80...125)
-        }
-    }
-
-    func arrowKey(code: CGKeyCode, count: Int) {
-        dismissAutocomplete()
-        for _ in 0..<count {
-            if isCancelled { break }
-            postVirtualKey(code: code); _ = sleepMs(170...250)
-        }
-    }
-
-    func horizontalArrow(delta: Int) {
-        for _ in 0..<abs(delta) {
-            if isCancelled { break }
-            postVirtualKey(code: delta > 0 ? 124 : 123); _ = sleepMs(25...40)
-        }
-    }
-
-    func rightArrow(count: Int) { horizontalArrow(delta: count) }
-    func leftArrow(count: Int) { horizontalArrow(delta: -count) }
-
-    func typeString(_ str: String) {
-        for ch in str {
-            if isCancelled { break }
-            postUnicodeChar(ch); _ = sleepUsec(sampleGaussianIKI())
-        }
-    }
-
-    func typeSpaces(_ count: Int) {
-        for _ in 0..<count {
-            if isCancelled { break }
-            postUnicodeChar(" "); _ = sleepUsec(sampleGaussianIKI())
-        }
-    }
-
-    func dismissAutocomplete(count: Int = 1) {
-        for _ in 0..<count { postVirtualKey(code: 53); _ = sleepMs(25...40) }
-    }
-
-    private func countLeadingSpaces(_ line: String) -> Int {
-        line.prefix(while: { $0 == " " || $0 == "\t" }).reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
-    }
-
-    private func isPythonOrFunctionContext(code: String, starterCode: String) -> Bool {
-        let combined = (starterCode + "\n" + code).lowercased()
-        return combined.contains("def ") || combined.contains("class solution") || combined.contains("):") ||
-               combined.contains("->") || combined.contains("python") || combined.contains("self.") || combined.contains("range(")
-    }
-
-    func generateIntentionalMistake(for line: String) -> IntentionalMistake? {
-        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 6 else { return nil }
-
-        let containsRules: [(String, String, Int, String)] = [
-            ("+ 1):", "):", 2, "+ 1):"), ("+ 1)", ")", 1, "+ 1)"), ("set()", "[]", 2, "set()")
-        ]
-        for (tgt, rep, bs, corr) in containsRules where line.contains(tgt) {
-            return IntentionalMistake(flawedLine: line.replacingOccurrences(of: tgt, with: rep), mistakeCharsToBackspace: bs, correctionToType: corr)
-        }
-
-        let suffixRules: [(String, Int, String, Int, String)] = [
-            ("[]", 2, "0", 1, "[]"), ("{}", 2, "[]", 2, "{}"), ("= 0", 1, "1", 1, "0"), ("= 1", 1, "0", 1, "1"),
-            ("True", 4, "False", 5, "True"), ("False", 5, "True", 4, "False"), (")", 1, "", 0, ")")
-        ]
-        for (sfx, drop, add, bs, corr) in suffixRules where line.hasSuffix(sfx) {
-            return IntentionalMistake(flawedLine: String(line.dropLast(drop)) + add, mistakeCharsToBackspace: bs, correctionToType: corr)
-        }
-
-        return !trimmed.hasSuffix(":") ? IntentionalMistake(flawedLine: line + " - 1", mistakeCharsToBackspace: 4, correctionToType: "") : nil
-    }
-
-    private func calculateRetroStopTarget(trimmedContent: String) -> Int {
-        let chars = Array(trimmedContent)
-        guard chars.count >= 3 else { return -1 }
-        let dangerSet: Set<Character> = ["(", "[", "{", "\"", "'"]
-        let firstDangerIdx = chars.firstIndex(where: { dangerSet.contains($0) }) ?? chars.count
-        guard firstDangerIdx >= 2 else { return -1 }
-        return chars[..<firstDangerIdx].firstIndex(of: " ") ?? (firstDangerIdx - 1)
-    }
-
-    private func performRetroFix(lineIdx: Int, line1Idx: Int, actualIndent: Int, charIdx: Int, mistake m: IntentionalMistake) {
-        _ = sleepMs(1800...1800)
-        dismissAutocomplete(count: 2)
-        let jumpCount = lineIdx - line1Idx
-        arrowKey(code: 126, count: jumpCount)
-
-        let line1InitialLen = m.flawedLine.count
-        let line5Col = actualIndent + (charIdx + 1)
-        horizontalArrow(delta: line1InitialLen - min(line5Col, line1InitialLen))
-
-        _ = sleepMs(350...500)
-        if m.mistakeCharsToBackspace > 0 { backspace(count: m.mistakeCharsToBackspace) }
-        _ = sleepMs(300...450)
-        if !m.correctionToType.isEmpty { typeString(m.correctionToType) }
-
-        _ = sleepMs(700...700)
-        dismissAutocomplete(count: 2)
-        arrowKey(code: 125, count: jumpCount)
-
-        let line1FinalLen = line1InitialLen - m.mistakeCharsToBackspace + m.correctionToType.count
-        horizontalArrow(delta: line5Col - min(line1FinalLen, line5Col))
-        _ = sleepMs(500...500)
-    }
-
-    func typeCode(_ code: String, starterCode: String = "", onProgress: @escaping (PillState) -> Void) {
-        isCancelled = false
-        workQueue.async {
-            self.notifyProgress(.preparing, callback: onProgress)
-            if !self.sleepSec(3.5...5.0) { self.notifyProgress(.idle, callback: onProgress); return }
-            self.notifyProgress(.typing, callback: onProgress)
-
-            let isPythonOrFunc = self.isPythonOrFunctionContext(code: code, starterCode: starterCode)
-            var codeLines = code.components(separatedBy: "\n")
-
-            if isPythonOrFunc, let firstIdx = codeLines.firstIndex(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }), self.countLeadingSpaces(codeLines[firstIdx]) == 0 {
-                let hasIndented = codeLines.dropFirst(firstIdx + 1).contains(where: { self.countLeadingSpaces($0) >= 4 && !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
-                if hasIndented { codeLines[firstIdx] = "    " + codeLines[firstIdx] }
-                else { for i in 0..<codeLines.count where !codeLines[i].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { codeLines[i] = "    " + codeLines[i] } }
-            }
-
-            let substantiveIndices = codeLines.indices.filter { codeLines[$0].trimmingCharacters(in: .whitespaces).count >= 4 }
-            let hasMultiLineScript = substantiveIndices.count >= 4
-            let line1Idx = hasMultiLineScript ? substantiveIndices[0] : -1
-            let line2Idx = hasMultiLineScript ? substantiveIndices[1] : -1
-            let retroTriggerLineIdx = hasMultiLineScript ? substantiveIndices[min(4, substantiveIndices.count - 1)] : -1
-
-            let line1Mistake = (line1Idx >= 0) ? self.generateIntentionalMistake(for: codeLines[line1Idx]) : nil
-            var charCount = 0, typoTarget = Int.random(in: 35...60), prevChar: Character? = nil
-            var expectedEditorIndent = 0, hasCorrectedLine1 = false
-
-            for (lineIdx, line) in codeLines.enumerated() {
-                if self.isCancelled { break }
-
-                if lineIdx > 0 && (lineIdx % 2 == 0 || lineIdx % 3 == 0) && Double.random(in: 0...1) < 0.25, !self.sleepSec(4.5...7.0) { break }
-                if lineIdx > 0 && !self.sleepSec(0.60...1.20) { break }
-
-                let activeLineToType = (lineIdx == line1Idx && line1Mistake != nil) ? line1Mistake!.flawedLine : line
-                let actualIndent = self.countLeadingSpaces(activeLineToType)
-                let trimmedContent = activeLineToType.trimmingCharacters(in: .whitespacesAndNewlines)
-
-                if !trimmedContent.isEmpty {
-                    if lineIdx == 0 {
-                        self.typeSpaces((isPythonOrFunc && actualIndent == 0) ? 4 : actualIndent)
-                    } else if actualIndent > expectedEditorIndent {
-                        self.typeSpaces(actualIndent - expectedEditorIndent)
-                    } else if actualIndent < expectedEditorIndent {
-                        self.dismissAutocomplete()
-                        let excess = expectedEditorIndent - actualIndent
-                        for _ in 0..<(excess / 4) {
-                            if self.isCancelled { break }
-                            self.postVirtualKey(code: 48, flags: .maskShift); _ = self.sleepMs(35...35)
-                        }
-                        self.backspace(count: excess % 4)
-                    }
-                }
-
-                if self.isCancelled { break }
-
-                if lineIdx == line2Idx {
-                    let futurePool = codeLines.dropFirst(line2Idx + 1).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { $0.count >= 8 }
-                    if let futureSnippet = futurePool.first {
-                        let fragLen = min(futureSnippet.count, Int.random(in: 12...16))
-                        let falseStart = String(futureSnippet.prefix(fragLen))
-                        self.typeString(falseStart); _ = self.sleepMs(800...800)
-                        self.backspace(count: falseStart.count); _ = self.sleepMs(350...350)
-                    }
-                }
-
-                let chars = Array(trimmedContent)
-                var charIdx = 0
-                let partialStopTarget = (lineIdx == retroTriggerLineIdx && line1Mistake != nil) ? self.calculateRetroStopTarget(trimmedContent: trimmedContent) : -1
-
-                while charIdx < chars.count {
-                    if self.isCancelled { break }
-                    let char = chars[charIdx]
-
-                    if let p = prevChar, (p == ":" || p == "{" || p == ";"), !self.sleepSec(0.45...0.95) { break }
-
-                    charCount += 1
-                    if charCount >= typoTarget && char.isLetter {
-                        charCount = 0; typoTarget = Int.random(in: 35...60)
-                        self.postUnicodeChar(self.adjacentTypoKey(for: char)); _ = self.sleepUsec(self.sampleGaussianIKI())
-
-                        var overrun = 1
-                        if charIdx + 1 < chars.count && chars[charIdx + 1].isLetter {
-                            overrun += 1; self.postUnicodeChar(chars[charIdx + 1]); _ = self.sleepUsec(self.sampleGaussianIKI())
-                        }
-                        if !self.sleepSec(0.35...0.60) { break }
-                        self.backspace(count: overrun); _ = self.sleepMs(200...200)
-                    }
-
-                    self.postUnicodeChar(char)
-                    prevChar = char
-
-                    if lineIdx == retroTriggerLineIdx && !hasCorrectedLine1 && charIdx == partialStopTarget, let m = line1Mistake {
-                        hasCorrectedLine1 = true
-                        self.performRetroFix(lineIdx: lineIdx, line1Idx: line1Idx, actualIndent: actualIndent, charIdx: charIdx, mistake: m)
-                    }
-
-                    if " ,.()".contains(char), !self.sleepSec(0.45...0.85) { break }
-                    else if "=+-:%<>".contains(char), !self.sleepSec(0.50...0.95) { break }
-
-                    if !self.sleepUsec(self.sampleGaussianIKI()) { break }
-                    charIdx += 1
-                }
-
-                if !trimmedContent.isEmpty {
-                    let clean = trimmedContent.components(separatedBy: "#").first?.trimmingCharacters(in: .whitespaces) ?? trimmedContent
-                    expectedEditorIndent = (clean.hasSuffix(":") || clean.hasSuffix("{")) ? (actualIndent + 4) : actualIndent
-                }
-
-                if lineIdx < codeLines.count - 1 {
-                    self.dismissAutocomplete()
-                    self.postVirtualKey(code: 36)
-                    if !self.sleepSec(2.2...3.5) { break }
-                    prevChar = "\n"
-                }
-            }
-
-            self.notifyProgress(self.isCancelled ? .idle : .done, callback: onProgress)
-        }
-    }
-}
-
-// ============================================================================
-// 6. Unified Full-Desktop OCR & Sliding Overlap Deduplicator
-// ============================================================================
-struct ScreenSnapshot {
+struct CaptureBundle {
     let ocrText: String
-    let jpegData: Data?
+    let jpegPages: [Data]
+    let pageCount: Int
 }
 
 class SpatialOCRManager {
     static let shared = SpatialOCRManager()
+    private let maxImages = 4
     private var accumulatedScreenLines: [String] = []
-    func reset() { accumulatedScreenLines.removeAll() }
+    private var capturedImages: [Data] = []
+    private var lastImageHash: Int?
+
+    var pageCount: Int { capturedImages.count }
+    var ocrCharCount: Int { accumulatedScreenLines.reduce(0) { $0 + $1.count + 1 } }
+
+    func reset() {
+        accumulatedScreenLines.removeAll()
+        capturedImages.removeAll()
+        lastImageHash = nil
+    }
+
+    func currentBundle() -> CaptureBundle {
+        CaptureBundle(
+            ocrText: accumulatedScreenLines.joined(separator: "\n"),
+            jpegPages: capturedImages,
+            pageCount: max(1, capturedImages.count)
+        )
+    }
 
     private static func encodeResizedJPEG(from cgImage: CGImage, maxLongEdge: CGFloat = 1440, quality: CGFloat = 0.72) -> Data? {
         let srcW = CGFloat(cgImage.width)
@@ -444,7 +204,10 @@ class SpatialOCRManager {
         return rep.representation(using: .jpeg, properties: [.compressionFactor: quality])
     }
 
-    func captureFullScreen() async -> ScreenSnapshot? {
+    /// Captures the full desktop (excluding SpatialVision's own windows).
+    /// When `preserveBuffer` is true (used by Opt+C and follow-up Opt+S/Opt+T),
+    /// existing pages are NEVER auto-flushed even if scrolled past overlapping text.
+    func captureAndStitch(preserveBuffer: Bool) async -> CaptureBundle? {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             guard let display = content.displays.first else { return nil }
@@ -452,57 +215,115 @@ class SpatialOCRManager {
             let excluded = content.windows.filter { $0.owningApplication?.processID == myPID }
 
             let config = SCStreamConfiguration()
-            config.width = Int(display.width); config.height = Int(display.height); config.showsCursor = false
+            config.width = Int(display.width)
+            config.height = Int(display.height)
+            config.showsCursor = false
             let filter = SCContentFilter(display: display, excludingWindows: excluded)
             let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
             let jpegData = Self.encodeResizedJPEG(from: image)
 
             let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate; request.usesLanguageCorrection = false; request.recognitionLanguages = ["en-US"]
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = false
+            request.recognitionLanguages = ["en-US"]
             try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+
             let sortedLines: [String] = (request.results ?? []).compactMap { obs -> (text: String, box: CGRect)? in
-                guard let text = obs.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+                guard let text = obs.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !text.isEmpty else { return nil }
                 return (text, obs.boundingBox)
             }
             .sorted { $0.box.midY > $1.box.midY }
             .map { $0.text }
 
-            let stitched = stitchScrollBuffer(incomingLines: sortedLines)
-            if stitched.isEmpty && jpegData == nil { return nil }
-            return ScreenSnapshot(ocrText: stitched, jpegData: jpegData)
+            let stitched = stitchScrollBuffer(incomingLines: sortedLines, preserveBuffer: preserveBuffer)
+
+            if let jpeg = jpegData {
+                let h = jpeg.hashValue
+                if !preserveBuffer {
+                    if capturedImages.isEmpty {
+                        capturedImages = [jpeg]
+                        lastImageHash = h
+                    }
+                } else if lastImageHash != h {
+                    if capturedImages.count >= maxImages {
+                        // Keep page 1 (title/problem statement) + latest (maxImages - 1) pages.
+                        capturedImages.remove(at: 1)
+                    }
+                    capturedImages.append(jpeg)
+                    lastImageHash = h
+                }
+            }
+
+            if stitched.isEmpty && capturedImages.isEmpty { return nil }
+            return CaptureBundle(
+                ocrText: stitched,
+                jpegPages: capturedImages,
+                pageCount: max(1, capturedImages.count)
+            )
         } catch {
-            print("❌ OCR Error: \(error.localizedDescription)")
+            print("❌ Capture/OCR Error: \(error.localizedDescription)")
             return nil
         }
     }
 
-    private func stitchScrollBuffer(incomingLines: [String]) -> String {
+    private func stitchScrollBuffer(incomingLines: [String], preserveBuffer: Bool) -> String {
         guard !incomingLines.isEmpty else { return accumulatedScreenLines.joined(separator: "\n") }
-        if accumulatedScreenLines.isEmpty { accumulatedScreenLines = incomingLines; return incomingLines.joined(separator: "\n") }
-
-        let existing = Set(accumulatedScreenLines.joined(separator: " ").lowercased().components(separatedBy: .whitespacesAndNewlines))
-        let incoming = Set(incomingLines.joined(separator: " ").lowercased().components(separatedBy: .whitespacesAndNewlines))
-        let ratio = Double(existing.intersection(incoming).count) / Double(max(1, incoming.count))
-        if ratio < 0.12 && incomingLines.count > 6 {
-            print("🔄 Divergence detected: Fresh screen context loaded. Flushing buffer.")
-            accumulatedScreenLines = incomingLines; return incomingLines.joined(separator: "\n")
+        if accumulatedScreenLines.isEmpty {
+            accumulatedScreenLines = incomingLines
+            return incomingLines.joined(separator: "\n")
         }
 
-        let maxMatch = min(accumulatedScreenLines.count, incomingLines.count, 10)
+        if !preserveBuffer {
+            let existing = Set(accumulatedScreenLines.joined(separator: " ").lowercased().components(separatedBy: .whitespacesAndNewlines))
+            let incoming = Set(incomingLines.joined(separator: " ").lowercased().components(separatedBy: .whitespacesAndNewlines))
+            let ratio = Double(existing.intersection(incoming).count) / Double(max(1, incoming.count))
+            if ratio < 0.12 && incomingLines.count > 6 {
+                print("🔄 Divergence detected: fresh context loaded. Flushing buffer.")
+                accumulatedScreenLines = incomingLines
+                capturedImages.removeAll()
+                lastImageHash = nil
+                return incomingLines.joined(separator: "\n")
+            }
+        }
+
+        let maxMatch = min(accumulatedScreenLines.count, incomingLines.count, 12)
         var matchCount = 0
         for count in stride(from: maxMatch, through: 2, by: -1) {
             let buf = accumulatedScreenLines.suffix(count).map { $0.trimmingCharacters(in: .whitespaces) }
             let inc = incomingLines.prefix(count).map { $0.trimmingCharacters(in: .whitespaces) }
-            if Array(buf) == Array(inc) { matchCount = count; break }
+            if Array(buf) == Array(inc) {
+                matchCount = count
+                break
+            }
         }
-        accumulatedScreenLines.append(contentsOf: incomingLines.dropFirst(matchCount))
+
+        let newLines = Array(incomingLines.dropFirst(matchCount))
+        if newLines.isEmpty {
+            return accumulatedScreenLines.joined(separator: "\n")
+        }
+        // Skip appending duplicate page if almost every incoming line already exists verbatim.
+        let existingSet = Set(accumulatedScreenLines)
+        let uniqueIncoming = newLines.filter { !existingSet.contains($0) }
+        if !uniqueIncoming.isEmpty {
+            if matchCount == 0 && preserveBuffer {
+                accumulatedScreenLines.append("--- NEXT CAPTURED VIEW ---")
+            }
+            accumulatedScreenLines.append(contentsOf: newLines)
+        }
         return accumulatedScreenLines.joined(separator: "\n")
     }
 }
 
 // ============================================================================
-// 7. Direct REST Intelligence Engine (Multi-Model Failover Cascade)
+// 6. Direct Gemini REST Engine (7-Model Free-Tier Cascade + Thought Filtering)
 // ============================================================================
+struct GeminiAnswer {
+    let text: String
+    let model: String
+    let elapsedSec: Double
+}
+
 class GeminiRESTClient {
     static let shared = GeminiRESTClient()
 
@@ -517,76 +338,72 @@ class GeminiRESTClient {
         return nil
     }
 
-    func requestSolution(screenText: String, imageData: Data? = nil) async throws -> String {
-        let visionNote = imageData != nil
-            ? "\nNOTE: A live screenshot of the screen is attached alongside the OCR text. Inspect it directly for diagrams, tree/graph edges, tables, matrix layouts, indentation, and constraints that OCR may flatten."
-            : ""
+    func requestSolution(bundle: CaptureBundle) async throws -> GeminiAnswer {
+        let imgNote = bundle.jpegPages.isEmpty ? "" : "\nNOTE: \(bundle.jpegPages.count) live screenshot(s) are attached in scroll order (page 1 first). Inspect them directly for full problem text, superscripts (e.g. 10^5), diagrams, tree/graph edges, tables, sample cases, and exact starter function signatures."
         let prompt = """
-        You are an elite competitive programmer in an automated assessment.
-        FULL DESKTOP / SCREEN CONTEXT (Problem statement, code editor, and visible constraints):
-        \(screenText)\(visionNote)
+        You are an expert software engineer helping me solve a coding assessment problem. I will read your answer and type it manually.
 
-        TASK:
-        1. Parse the problem, function signature, and starter code from the screen context.
-        2. Write the optimal, clean, complete implementation to solve all test cases (time/space optimal).
-        3. Return ONLY the raw executable code body to place inside the function or starter template.
-        4. Do NOT wrap output in markdown fences (```). Do NOT re-declare outer signatures.
-        5. For indented languages (especially Python), prefix code with 4-space base indentation for line 0 and all subsequent lines.
+        STITCHED SCREEN / OCR CONTEXT (\(bundle.pageCount) page(s)):
+        \(bundle.ocrText)\(imgNote)
+
+        RULES:
+        - Detect the exact programming language and starter signature from the screen (default to Python 3 if ambiguous).
+        - Write straightforward, human-writable code — clear variable names, simple `for`/`if`/`else` steps, standard library tools (`dict`, `set`, `list`, `deque`, `heapq`, `Counter`), brief `#` (or `//`) comments on key steps. AVOID clever one-liners, nested comprehensions, walrus operators (`:=`), or unnecessary classes.
+        - Keep optimal (or clean practical) time and space complexity matching the constraints.
+        - Output the COMPLETE runnable function matching the starter signature (NO `if __name__ == '__main__':` boilerplate unless the screen has no starter function).
+
+        OUTPUT EXACTLY THESE 3 SECTIONS:
+        ### 1. APPROACH & EDGE CASES
+        - **Approach:** 1 crisp sentence naming the algorithm / data structure and why it fits constraints.
+        - **Key Steps:** 1-2 short lines summarizing the exact logic.
+        - **Edge Cases:** Empty/small input, duplicates, negative/zero values, or integer bounds.
+
+        ### 2. SOLUTION
+        ```python
+        # Complete, properly indented code matching the starter signature (change fence tag if another language).
+        ```
+
+        ### 3. COMPLEXITY
+        Time: O(...) | Space: O(...) — 1 short phrase confirming it clears the problem constraints.
         """
-        return try await executeGeminiRequest(prompt: prompt, imageData: imageData)
+        return try await executeGeminiRequest(prompt: prompt, images: bundle.jpegPages)
     }
 
-    func requestDiagnosticAssistance(screenText: String, previousSolution: String = "", imageData: Data? = nil) async throws -> String {
-        let visionNote = imageData != nil
-            ? "\nNOTE: A live screenshot of the screen is attached alongside the OCR text. Inspect it directly for diagrams, tables, red error underlines, diff highlights, indentation, and console output."
-            : ""
+    func requestDiagnosticAssistance(bundle: CaptureBundle, previousSolution: String) async throws -> GeminiAnswer {
+        let imgNote = bundle.jpegPages.isEmpty ? "" : "\nNOTE: \(bundle.jpegPages.count) live screenshot(s) are attached. Inspect the latest screenshot directly for red error underlines, failing test output, expected vs actual diffs, tables, and indentation."
+        let prevBlock = previousSolution.isEmpty ? "" : "\nPREVIOUSLY SHOWN SOLUTION:\n\(previousSolution)\n"
         let prompt = """
-        You are an expert competitive programming debugger.
-        Analyze the full desktop screen context containing the problem description, the candidate's current code, test cases, and test failure / error console output.
+        You are an expert debugging partner for a live coding assessment. I will read your fix and edit my code manually.
 
-        FULL SCREEN CONTEXT:
-        \(screenText)\(visionNote)
-        \(previousSolution.isEmpty ? "" : "\nPREVIOUSLY GENERATED CODE:\n" + previousSolution)
+        STITCHED SCREEN / ERROR CONTEXT (\(bundle.pageCount) page(s)):
+        \(bundle.ocrText)\(imgNote)
+        \(prevBlock)
 
-        TASK:
-        Provide:
-        1. BUG DIAGNOSIS: 1-2 concise bullet points identifying the exact flaw (off-by-one, type mismatch, edge case, failed test case).
-        2. COMPLETE CORRECTED CODE: Pure production code snippet ready to be applied.
-        3. EXPLANATION: 1 sentence on why this fix resolves the failed test case.
-        4. EDGE CASES: 1-2 key edge cases to watch out for.
+        RULES:
+        - Pinpoint the exact root cause (off-by-one, wrong return type/case, indentation, edge case, timeout, or constraint overflow).
+        - Output the COMPLETE corrected function in the exact same language as the screen, clean and human-writable with brief comments.
 
-        OUTPUT FORMAT:
-        Format cleanly with HTML/CSS dark mode styling for direct rendering in WKWebView.
-        Use modern dark theme styling (background: #0d1117, cards: #161b22, border: #30363d, text: #e6edf3, accent: #38bdf8, code: #a5d6ff).
-        Do NOT wrap the output in outer markdown backticks (```html ... ```). Return ONLY the HTML content.
+        OUTPUT EXACTLY THESE 3 SECTIONS:
+        ### 1. BUG DIAGNOSIS
+        - **Root Cause:** 1-2 plain sentences naming the exact bug and failing test case.
+        - **Why This Fixes It:** 1 short sentence explaining the fix.
+
+        ### 2. CORRECTED CODE
+        ```python
+        # Complete corrected function matching the starter signature (change fence tag if another language).
+        ```
+
+        ### 3. EDGE CASES & COMPLEXITY
+        Time: O(...) | Space: O(...) — plus 1-2 quick edge cases to double-check before clicking Run.
         """
-        return try await executeGeminiRequest(prompt: prompt, imageData: imageData, isRawHTML: true)
+        return try await executeGeminiRequest(prompt: prompt, images: bundle.jpegPages)
     }
 
-    func formatDiagnosticHTML(_ raw: String) -> String {
-        var body = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if body.hasPrefix("```html") { body = String(body.dropFirst(7)) }
-        else if body.hasPrefix("```") { body = String(body.dropFirst(3)) }
-        if body.hasSuffix("```") { body = String(body.dropLast(3)) }
-        body = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        if body.lowercased().contains("<html") && body.lowercased().contains("</html>") { return body }
-
-        let css = ":root{--bg:#0d1117;--card:#161b22;--border:#30363d;--text:#e6edf3;--text-muted:#8b949e;--accent:#38bdf8;--success:#34d399;--danger:#f87171;--code-bg:#1c2128}" +
-            "body{background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,sans-serif;font-size:13px;line-height:1.55;margin:0;padding:16px;user-select:text;-webkit-user-select:text}" +
-            "h1,h2,h3,h4{color:var(--accent);margin:14px 0 8px;font-weight:600;font-size:14px;text-transform:uppercase;letter-spacing:0.5px}" +
-            ".header-badge{display:inline-block;background:rgba(56,189,248,0.15);color:var(--accent);border:1px solid rgba(56,189,248,0.4);padding:3px 8px;border-radius:6px;font-size:11px;font-weight:700;margin-bottom:12px}" +
-            ".card{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:12px 14px;margin-bottom:14px}" +
-            "ul,ol{margin:0;padding-left:20px}li{margin-bottom:6px}" +
-            "pre{background:var(--code-bg);border:1px solid var(--border);border-radius:6px;padding:12px;overflow-x:auto;font-family:'SF Mono',Menlo,monospace;font-size:12px;line-height:1.45;color:#a5d6ff;margin:8px 0}" +
-            "code{font-family:'SF Mono',Menlo,monospace;font-size:12px}p{margin:6px 0}::-webkit-scrollbar{width:6px;height:6px}::-webkit-scrollbar-thumb{background:#30363d;border-radius:3px}"
-
-        return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>\(css)</style></head><body><div class=\"header-badge\">LIVE DIAGNOSTIC HUD</div>\(body)</body></html>"
-    }
-
-    private func executeGeminiRequest(prompt: String, imageData: Data? = nil, isRawHTML: Bool = false) async throws -> String {
+    private func executeGeminiRequest(prompt: String, images: [Data]) async throws -> GeminiAnswer {
         guard let apiKey = resolveAPIKey() else {
             throw NSError(domain: "SpatialVision", code: 401, userInfo: [NSLocalizedDescriptionKey: "GEMINI_API_KEY missing"])
         }
+
         let defaultModels = [
             "gemini-3-flash-preview",
             "gemini-3.1-flash-lite",
@@ -601,32 +418,37 @@ class GeminiRESTClient {
            !envModel.isEmpty {
             models = [envModel] + defaultModels.filter { $0 != envModel }
         }
-        var lastError: Error? = nil
+
+        var parts: [[String: Any]] = [["text": prompt]]
+        for imgData in images where !imgData.isEmpty {
+            parts.append([
+                "inlineData": [
+                    "mimeType": "image/jpeg",
+                    "data": imgData.base64EncodedString()
+                ]
+            ])
+        }
+
+        let startTime = Date()
+        var lastError: Error?
 
         for model in models {
+            if Task.isCancelled { throw CancellationError() }
             guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent?key=\(apiKey)") else { continue }
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.timeoutInterval = 8.0
+            request.timeoutInterval = 10.0
 
             var genConfig: [String: Any] = ["maxOutputTokens": 4096]
             if model.hasPrefix("gemini-2.5") {
                 genConfig["temperature"] = 0.1
                 genConfig["thinkingConfig"] = ["thinkingBudget": 0]
             } else {
-                // Omit temperature on Gemini 3+/4; LOW thinking keeps latency low and prevents hangs.
+                // Omit temperature on Gemini 3+/4; LOW thinking keeps latency low and avoids hangs.
                 genConfig["thinkingConfig"] = ["thinkingLevel": "LOW"]
             }
-            var parts: [[String: Any]] = [["text": prompt]]
-            if let imgData = imageData, !imgData.isEmpty {
-                parts.append([
-                    "inlineData": [
-                        "mimeType": "image/jpeg",
-                        "data": imgData.base64EncodedString()
-                    ]
-                ])
-            }
+
             let body: [String: Any] = [
                 "contents": [["parts": parts]],
                 "generationConfig": genConfig
@@ -635,37 +457,41 @@ class GeminiRESTClient {
             do {
                 request.httpBody = try JSONSerialization.data(withJSONObject: body)
                 let (data, response) = try await URLSession.shared.data(for: request)
+                if Task.isCancelled { throw CancellationError() }
                 guard let httpResp = response as? HTTPURLResponse else { continue }
 
                 if httpResp.statusCode == 200 {
                     guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                           let candidates = json["candidates"] as? [[String: Any]],
                           let content = candidates.first?["content"] as? [String: Any],
-                          let parts = content["parts"] as? [[String: Any]] else {
-                        print("⚠️ Parse failure on '\(model)'. Failing over to next model...")
+                          let respParts = content["parts"] as? [[String: Any]] else {
+                        print("⚠️ Parse failure on '\(model)'. Failing over...")
                         lastError = NSError(domain: "SpatialVision", code: 502, userInfo: [NSLocalizedDescriptionKey: "Parse failure on \(model)"])
                         continue
                     }
-                    // Strip reasoning/thought parts so BiometricTyper never types model thoughts into the editor.
-                    let answerParts = parts.filter { ($0["thought"] as? Bool) != true }
-                    let text = answerParts.compactMap { $0["text"] as? String }.joined()
-                    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                        print("⚠️ Empty non-thought response on '\(model)'. Failing over to next model...")
+                    // Strip thought parts so reasoning never pollutes the solution card.
+                    let answerParts = respParts.filter { ($0["thought"] as? Bool) != true }
+                    let text = answerParts.compactMap { $0["text"] as? String }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty else {
+                        print("⚠️ Empty non-thought response on '\(model)'. Failing over...")
                         lastError = NSError(domain: "SpatialVision", code: 502, userInfo: [NSLocalizedDescriptionKey: "Empty response on \(model)"])
                         continue
                     }
-                    print("✅ Gemini responded via \(model)")
-                    return isRawHTML ? text : sanitizeGeneratedCode(text)
+                    let elapsed = Date().timeIntervalSince(startTime)
+                    print(String(format: "✅ Gemini responded via %@ in %.2fs (%d page image(s))", model, elapsed, images.count))
+                    return GeminiAnswer(text: text, model: model, elapsedSec: elapsed)
                 }
+
                 let errBody = String((String(data: data, encoding: .utf8) ?? "HTTP \(httpResp.statusCode)").prefix(200))
                 let err = NSError(domain: "SpatialVision", code: httpResp.statusCode, userInfo: [NSLocalizedDescriptionKey: "Gemini HTTP error (\(model)): \(errBody)"])
                 if httpResp.statusCode == 429 || httpResp.statusCode == 404 || httpResp.statusCode == 503 || httpResp.statusCode == 400 {
-                    print("⚠️ Gemini model '\(model)' returned HTTP \(httpResp.statusCode). Failing over to next model...")
+                    print("⚠️ Gemini model '\(model)' returned HTTP \(httpResp.statusCode). Failing over...")
                     lastError = err
                     continue
-                } else {
-                    throw err
                 }
+                throw err
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 print("⚠️ Gemini request failed on '\(model)': \(error.localizedDescription). Failing over...")
                 lastError = error
@@ -673,12 +499,381 @@ class GeminiRESTClient {
         }
         throw lastError ?? NSError(domain: "SpatialVision", code: 500, userInfo: [NSLocalizedDescriptionKey: "All Gemini models exhausted."])
     }
+}
 
-    private func sanitizeGeneratedCode(_ raw: String) -> String {
-        var lines = raw.components(separatedBy: "\n")
-        while let first = lines.first?.trimmingCharacters(in: .whitespaces), first.hasPrefix("```") || first.isEmpty { lines.removeFirst() }
-        while let last = lines.last?.trimmingCharacters(in: .whitespaces), last.hasPrefix("```") || last.isEmpty { lines.removeLast() }
-        return lines.joined(separator: "\n")
+// ============================================================================
+// 7. Native HTML Renderer (SpatialHUD-Style Cards + Syntax Highlighting)
+// ============================================================================
+struct ParsedAnswer {
+    let sec1: String
+    let codeLang: String
+    let code: String
+    let sec3: String
+}
+
+enum HUDRenderer {
+    static func escapeHtml(_ s: String) -> String {
+        s.replacingOccurrences(of: "&", with: "&amp;")
+         .replacingOccurrences(of: "<", with: "&lt;")
+         .replacingOccurrences(of: ">", with: "&gt;")
+         .replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
+    static func parseThreeSections(_ raw: String) -> ParsedAnswer {
+        var sec1 = "", sec2 = "", sec3 = ""
+        if let r1 = raw.range(of: "### 1."), let r2 = raw.range(of: "### 2.") {
+            let s1Body = raw[r1.upperBound..<r2.lowerBound]
+            if let nl = s1Body.firstIndex(of: "\n") { sec1 = String(s1Body[s1Body.index(after: nl)...]).trimmingCharacters(in: .whitespacesAndNewlines) }
+            if let r3 = raw.range(of: "### 3.") {
+                let s2Body = raw[r2.upperBound..<r3.lowerBound]
+                if let nl = s2Body.firstIndex(of: "\n") { sec2 = String(s2Body[s2Body.index(after: nl)...]).trimmingCharacters(in: .whitespacesAndNewlines) }
+                let s3Body = raw[r3.upperBound...]
+                if let nl = s3Body.firstIndex(of: "\n") { sec3 = String(s3Body[s3Body.index(after: nl)...]).trimmingCharacters(in: .whitespacesAndNewlines) }
+            } else {
+                let s2Body = raw[r2.upperBound...]
+                if let nl = s2Body.firstIndex(of: "\n") { sec2 = String(s2Body[s2Body.index(after: nl)...]).trimmingCharacters(in: .whitespacesAndNewlines) }
+            }
+        } else {
+            sec2 = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        // Extract fenced code block language + code body
+        var lang = "python"
+        var code = sec2
+        if let openRange = sec2.range(of: "```") {
+            let afterOpen = sec2[openRange.upperBound...]
+            if let nl = afterOpen.firstIndex(of: "\n") {
+                let tag = String(afterOpen[..<nl]).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if !tag.isEmpty { lang = tag }
+                let body = afterOpen[afterOpen.index(after: nl)...]
+                if let closeRange = body.range(of: "```") {
+                    code = String(body[..<closeRange.lowerBound]).trimmingCharacters(in: .newlines)
+                } else {
+                    code = String(body).trimmingCharacters(in: .newlines)
+                }
+            }
+        }
+        return ParsedAnswer(sec1: sec1, codeLang: lang, code: code, sec3: sec3)
+    }
+
+    private static func formatInlineMarkdown(_ raw: String) -> String {
+        var s = escapeHtml(raw)
+        // Inline code: `...`
+        if let re = try? NSRegularExpression(pattern: "`([^`]+)`") {
+            let ns = s as NSString
+            let matches = re.matches(in: s, range: NSRange(location: 0, length: ns.length))
+            for m in matches.reversed() {
+                let inner = ns.substring(with: m.range(at: 1))
+                s = (s as NSString).replacingCharacters(in: m.range, with: "<code class=\"ic\">\(inner)</code>")
+            }
+        }
+        // Bold: **...**
+        if let re = try? NSRegularExpression(pattern: "\\*\\*([^*]+)\\*\\*") {
+            let ns = s as NSString
+            let matches = re.matches(in: s, range: NSRange(location: 0, length: ns.length))
+            for m in matches.reversed() {
+                let inner = ns.substring(with: m.range(at: 1))
+                s = (s as NSString).replacingCharacters(in: m.range, with: "<strong>\(inner)</strong>")
+            }
+        }
+        return s
+    }
+
+    private static func formatBulletText(_ text: String) -> String {
+        let lines = text.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        var html = ""
+        var inList = false
+        for line in lines {
+            if line.hasPrefix("- ") || line.hasPrefix("* ") {
+                if !inList { html += "<ul>"; inList = true }
+                html += "<li>\(formatInlineMarkdown(String(line.dropFirst(2))))</li>"
+            } else {
+                if inList { html += "</ul>"; inList = false }
+                html += "<p>\(formatInlineMarkdown(line))</p>"
+            }
+        }
+        if inList { html += "</ul>" }
+        return html
+    }
+
+    private static let pyKeywords: Set<String> = [
+        "def", "class", "return", "if", "elif", "else", "for", "while", "in", "not", "and", "or",
+        "is", "None", "True", "False", "import", "from", "as", "try", "except", "finally", "with",
+        "break", "continue", "pass", "lambda", "yield", "raise", "global", "nonlocal", "assert"
+    ]
+    private static let pyBuiltins: Set<String> = [
+        "len", "range", "enumerate", "zip", "min", "max", "sum", "abs", "sorted", "reversed",
+        "set", "dict", "list", "tuple", "str", "int", "float", "bool", "any", "all", "map",
+        "filter", "append", "pop", "get", "items", "keys", "values", "deque", "Counter", "heapq"
+    ]
+
+    private static func highlightPythonLine(_ line: String) -> String {
+        let chars = Array(line)
+        var out = ""
+        var i = 0
+        while i < chars.count {
+            let c = chars[i]
+            // Comment to end of line
+            if c == "#" {
+                out += "<span class=\"c-cm\">\(escapeHtml(String(chars[i...])))</span>"
+                break
+            }
+            // String literal
+            if c == "\"" || c == "'" {
+                let quote = c
+                var j = i + 1
+                while j < chars.count {
+                    if chars[j] == "\\" && j + 1 < chars.count { j += 2; continue }
+                    if chars[j] == quote { j += 1; break }
+                    j += 1
+                }
+                out += "<span class=\"c-str\">\(escapeHtml(String(chars[i..<j])))</span>"
+                i = j
+                continue
+            }
+            // Number
+            if c.isNumber {
+                var j = i + 1
+                while j < chars.count && (chars[j].isNumber || chars[j] == ".") { j += 1 }
+                out += "<span class=\"c-num\">\(escapeHtml(String(chars[i..<j])))</span>"
+                i = j
+                continue
+            }
+            // Identifier / keyword / builtin
+            if c.isLetter || c == "_" {
+                var j = i + 1
+                while j < chars.count && (chars[j].isLetter || chars[j].isNumber || chars[j] == "_") { j += 1 }
+                let word = String(chars[i..<j])
+                if pyKeywords.contains(word) {
+                    out += "<span class=\"c-kw\">\(word)</span>"
+                } else if pyBuiltins.contains(word) {
+                    out += "<span class=\"c-bi\">\(word)</span>"
+                } else {
+                    out += word
+                }
+                i = j
+                continue
+            }
+            out += escapeHtml(String(c))
+            i += 1
+        }
+        return out
+    }
+
+    private static func renderCodeBlock(code: String, lang: String) -> String {
+        let isPy = lang.contains("py")
+        let lines = code.components(separatedBy: "\n")
+        var rows = ""
+        for (idx, line) in lines.enumerated() {
+            let content = isPy ? highlightPythonLine(line) : escapeHtml(line)
+            rows += "<div class=\"ln\"><span class=\"lno\">\(idx + 1)</span><span class=\"ltxt\">\(content.isEmpty ? " " : content)</span></div>"
+        }
+        return rows
+    }
+
+    private static func baseCSS() -> String {
+        return """
+        :root {
+            --bg: rgba(11, 17, 32, 0.96);
+            --card: rgba(20, 29, 47, 0.92);
+            --border: rgba(71, 85, 105, 0.45);
+            --text: #e2e8f0;
+            --muted: #94a3b8;
+            --accent: #38bdf8;
+            --green: #34d399;
+            --amber: #fbbf24;
+            --rose: #fb7185;
+            --code-bg: #0d1424;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            background: var(--bg); color: var(--text);
+            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
+            font-size: 13.5px; line-height: 1.55; padding: 14px 16px 24px;
+            overflow-x: hidden; overflow-y: auto;
+            user-select: text; -webkit-user-select: text;
+        }
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-thumb { background: rgba(148,163,184,0.35); border-radius: 3px; }
+        .hdr {
+            display: flex; align-items: center; justify-content: space-between;
+            padding-bottom: 10px; margin-bottom: 12px;
+            border-bottom: 1px solid var(--border);
+        }
+        .brand { font-weight: 800; font-size: 11px; letter-spacing: 1.2px; color: var(--accent); text-transform: uppercase; }
+        .badges { display: flex; align-items: center; gap: 6px; }
+        .badge {
+            font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 6px;
+            background: rgba(56,189,248,0.14); color: var(--accent);
+            border: 1px solid rgba(56,189,248,0.35);
+        }
+        .badge-ok { background: rgba(52,211,153,0.14); color: var(--green); border-color: rgba(52,211,153,0.35); }
+        .badge-warn { background: rgba(251,191,36,0.14); color: var(--amber); border-color: rgba(251,191,36,0.35); }
+        .badge-err { background: rgba(251,113,133,0.14); color: var(--rose); border-color: rgba(251,113,133,0.35); }
+        .card {
+            background: var(--card); border: 1px solid var(--border);
+            border-radius: 10px; padding: 12px 14px; margin-bottom: 12px;
+        }
+        .label {
+            display: flex; align-items: center; justify-content: space-between;
+            font-size: 10.5px; font-weight: 800; letter-spacing: 0.7px;
+            text-transform: uppercase; margin-bottom: 8px; color: var(--accent);
+        }
+        .label-green { color: var(--green); }
+        .label-amber { color: var(--amber); }
+        .label-rose { color: var(--rose); }
+        ul { padding-left: 18px; }
+        li { margin-bottom: 5px; }
+        p { margin-bottom: 6px; }
+        strong { color: #f8fafc; }
+        .ic {
+            font-family: 'SF Mono', Menlo, monospace; font-size: 12px;
+            background: rgba(56,189,248,0.12); color: #bae6fd;
+            padding: 1px 5px; border-radius: 4px;
+        }
+        .code-box {
+            background: var(--code-bg); border: 1px solid var(--border);
+            border-radius: 8px; padding: 10px 0; overflow-x: auto;
+            font-family: 'SF Mono', Menlo, Monaco, monospace; font-size: 12.5px; line-height: 1.55;
+        }
+        .ln { display: flex; padding: 0 12px; }
+        .lno { min-width: 28px; text-align: right; padding-right: 12px; color: #475569; user-select: none; font-size: 11px; }
+        .ltxt { white-space: pre; flex: 1; color: #e2e8f0; }
+        .c-kw { color: #c084fc; font-weight: 600; }
+        .c-bi { color: #38bdf8; }
+        .c-str { color: #86efac; }
+        .c-num { color: #fbbf24; }
+        .c-cm { color: #64748b; font-style: italic; }
+        .copy-btn {
+            font-size: 10px; font-weight: 700; padding: 3px 9px; border-radius: 5px;
+            border: 1px solid var(--border); background: rgba(30,41,59,0.9);
+            color: var(--text); cursor: pointer;
+        }
+        .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+        .hk-grid { display: grid; grid-template-columns: 1fr; gap: 6px; font-size: 12.5px; color: #cbd5e1; }
+        .hk {
+            display: inline-block; min-width: 82px; font-family: 'SF Mono', Menlo, monospace;
+            font-size: 11px; font-weight: 700; padding: 2px 7px; margin-right: 8px;
+            border-radius: 5px; background: rgba(56,189,248,0.12); color: #7dd3fc;
+            border: 1px solid rgba(56,189,248,0.3); text-align: center;
+        }
+        .muted { color: var(--muted); font-size: 12px; }
+        """
+    }
+
+    private static func wrapPage(headerBadges: String, body: String) -> String {
+        return """
+        <!DOCTYPE html><html><head><meta charset="utf-8"><style>\(baseCSS())</style></head>
+        <body>
+        <div class="hdr">
+            <div class="brand">SPATIALVISION · ASSESSMENT HUD</div>
+            <div class="badges">\(headerBadges)</div>
+        </div>
+        \(body)
+        <script>
+        function copyCode() {
+            var el = document.getElementById('raw-code');
+            if (!el) return;
+            navigator.clipboard.writeText(el.textContent).then(function() {
+                var b = document.getElementById('copy-btn');
+                if (b) { b.textContent = 'Copied!'; setTimeout(function(){ b.textContent = 'Copy'; }, 1200); }
+            });
+        }
+        </script>
+        </body></html>
+        """
+    }
+
+    static func readyHTML(pages: Int, chars: Int) -> String {
+        let statusBadge = pages == 0
+            ? "<span class=\"badge badge-ok\">READY</span>"
+            : "<span class=\"badge badge-warn\">\(pages) PAGE\(pages == 1 ? "" : "S") STITCHED (\(chars) chars)</span>"
+        let tip = pages == 0
+            ? "<p class=\"muted\">Scroll to the top of a long prompt and tap <strong>Opt + C</strong>, scroll down and tap <strong>Opt + C</strong> again, then press <strong>Opt + S</strong>. Short 1-screen prompts can go straight to <strong>Opt + S</strong>.</p>"
+            : "<p>Captured <strong>\(pages) page\(pages == 1 ? "" : "s")</strong> (\(chars) OCR chars). Scroll down and press <strong>Opt + C</strong> to add another page, or press <strong>Opt + S</strong> to solve.</p>"
+        let body = """
+        <div class="card">
+            <div class="label label-green">● Assessment Mode — Manual Typing</div>
+            \(tip)
+        </div>
+        <div class="card">
+            <div class="label">Hotkeys</div>
+            <div class="hk-grid">
+                <div><span class="hk">Opt + C</span>Capture &amp; stitch current view (up to 4 pages)</div>
+                <div><span class="hk">Opt + S</span>Solve (uses stitched pages + current screen)</div>
+                <div><span class="hk">Opt + T</span>Diagnose failing tests / console drawer</div>
+                <div><span class="hk">Opt + R</span>Reset pages &amp; clear (between Q1 → Q2 → Q3)</div>
+                <div><span class="hk">Opt + Z</span>Show / hide window</div>
+                <div><span class="hk">Opt + - / =</span>Opacity in 20% steps (20%–100%)</div>
+                <div><span class="hk">Opt + [ / ]</span>Scale window (0.90x / 1.10x)</div>
+                <div><span class="hk">Opt + ↑ / ↓</span>Scroll answer without leaving browser</div>
+                <div><span class="hk">Opt + I</span>Toggle mouse click / drag (keeps browser focused)</div>
+                <div><span class="hk">Opt + X</span>Cancel active request &amp; hide</div>
+                <div><span class="hk">Opt + Q</span>Quit SpatialVision</div>
+            </div>
+        </div>
+        """
+        return wrapPage(headerBadges: statusBadge, body: body)
+    }
+
+    static func loadingHTML(title: String, detail: String) -> String {
+        let badges = "<span class=\"badge badge-warn\">\(escapeHtml(title))</span>"
+        let body = """
+        <div class="card">
+            <div class="label label-amber">⚡ \(escapeHtml(title))</div>
+            <p class="muted">\(escapeHtml(detail))</p>
+        </div>
+        """
+        return wrapPage(headerBadges: badges, body: body)
+    }
+
+    static func errorHTML(title: String, message: String) -> String {
+        let badges = "<span class=\"badge badge-err\">\(escapeHtml(title))</span>"
+        let body = """
+        <div class="card">
+            <div class="label label-rose">❌ \(escapeHtml(title))</div>
+            <p>\(escapeHtml(message))</p>
+            <p class="muted" style="margin-top:8px;">Press <strong>Opt + R</strong> to reset, or retry with <strong>Opt + S</strong> / <strong>Opt + T</strong>.</p>
+        </div>
+        """
+        return wrapPage(headerBadges: badges, body: body)
+    }
+
+    static func answerHTML(answer: GeminiAnswer, isDiagnostic: Bool, pageCount: Int) -> (html: String, extractedCode: String) {
+        let parsed = parseThreeSections(answer.text)
+        let sec1Title = isDiagnostic ? "🐛 Bug Diagnosis" : "🧠 Approach &amp; Edge Cases"
+        let sec2Title = isDiagnostic ? "🛠️ Corrected Code" : "💻 Solution"
+        let sec3Title = isDiagnostic ? "⏱️ Edge Cases &amp; Complexity" : "⏱️ Complexity"
+        let badgeLabel = isDiagnostic ? "DIAGNOSTIC" : "SOLUTION"
+        let badgeClass = isDiagnostic ? "badge" : "badge badge-ok"
+        let timeStr = String(format: "%.1fs", answer.elapsedSec)
+        let badges = """
+        <span class="\(badgeClass)">\(badgeLabel)</span>
+        <span class="badge">\(escapeHtml(answer.model)) · \(timeStr) · \(pageCount)p</span>
+        """
+        let sec1Html = parsed.sec1.isEmpty ? "" : """
+        <div class="card">
+            <div class="label">\(sec1Title)</div>
+            \(formatBulletText(parsed.sec1))
+        </div>
+        """
+        let sec2Html = parsed.code.isEmpty ? "" : """
+        <div class="card">
+            <div class="label label-green">
+                <span>\(sec2Title) <span style="opacity:0.65;font-weight:500;">(\(escapeHtml(parsed.codeLang)))</span></span>
+                <button class="copy-btn" id="copy-btn" onclick="copyCode()">Copy</button>
+            </div>
+            <div class="code-box">\(renderCodeBlock(code: parsed.code, lang: parsed.codeLang))</div>
+            <pre id="raw-code" style="display:none;">\(escapeHtml(parsed.code))</pre>
+        </div>
+        """
+        let sec3Html = parsed.sec3.isEmpty ? "" : """
+        <div class="card">
+            <div class="label label-amber">\(sec3Title)</div>
+            \(formatBulletText(parsed.sec3))
+        </div>
+        """
+        return (wrapPage(headerBadges: badges, body: sec1Html + sec2Html + sec3Html), parsed.code)
     }
 }
 
@@ -686,70 +881,80 @@ class GeminiRESTClient {
 // 8. Global Hotkeys & Application Controller
 // ============================================================================
 class AppDelegate: NSObject, NSApplicationDelegate {
-    var panel: PillPanel!
+    var pillPanel: PillPanel!
     var pillView: PillContentView!
-    var diagnosticPanel: SpatialPanel!
-    var diagnosticWebView: WKWebView!
-    var currentOpacity: CGFloat = 0.95
-    var lastProblemText = "", lastGeneratedCode = "", lastStarterCode = ""
+    var hudPanel: SpatialPanel!
+    var hudWebView: WKWebView!
+    var currentOpacity: CGFloat = 1.0
+    var lastGeneratedCode = ""
+    var activeTask: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         let s = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let pillW: CGFloat = 264, pillH: CGFloat = 40
-        panel = PillPanel(rect: NSRect(x: s.midX - (pillW / 2), y: s.maxY - pillH - 8, width: pillW, height: pillH))
+
+        let pillW: CGFloat = 278, pillH: CGFloat = 40
+        pillPanel = PillPanel(rect: NSRect(x: s.midX - (pillW / 2), y: s.maxY - pillH - 8, width: pillW, height: pillH))
         pillView = PillContentView(frame: NSRect(x: 0, y: 0, width: pillW, height: pillH))
-        panel.contentView = pillView; panel.orderFront(nil)
+        pillPanel.contentView = pillView
+        pillPanel.orderFront(nil)
 
-        let diagW: CGFloat = 480, diagH: CGFloat = 600
-        diagnosticPanel = SpatialPanel(rect: NSRect(x: s.maxX - diagW - 24, y: s.midY - (diagH / 2), width: diagW, height: diagH))
-        diagnosticPanel.alphaValue = 0.0
+        // Full right half of usable screen (matching SpatialHUD default geometry).
+        let startX = floor(s.midX)
+        let rightRect = NSRect(x: startX, y: s.minY, width: s.maxX - startX, height: s.height)
+        hudPanel = SpatialPanel(rect: rightRect)
+        hudPanel.setFrame(rightRect, display: true)
+        hudPanel.alphaValue = currentOpacity
 
-        diagnosticWebView = WKWebView(frame: diagnosticPanel.contentView!.bounds, configuration: WKWebViewConfiguration())
-        diagnosticWebView.autoresizingMask = [.width, .height]
-        diagnosticWebView.setValue(false, forKey: "drawsBackground")
-        diagnosticPanel.contentView?.addSubview(diagnosticWebView)
-        diagnosticPanel.orderFront(nil)
+        let cfg = WKWebViewConfiguration()
+        cfg.websiteDataStore = .nonPersistent()
+        hudWebView = WKWebView(frame: hudPanel.contentView!.bounds, configuration: cfg)
+        hudWebView.autoresizingMask = [.width, .height]
+        hudWebView.setValue(false, forKey: "drawsBackground")
+        hudPanel.contentView?.addSubview(hudWebView)
+        hudWebView.loadHTMLString(HUDRenderer.readyHTML(pages: 0, chars: 0), baseURL: nil)
+        hudPanel.orderFront(nil)
 
         setupHotkeys()
-        print("🚀 SpatialVision Online: Micro-HUD & Undetectable Diagnostic Window Ready. Hotkeys Ready.")
+        print("🚀 SpatialVision Online (Answer-Only HUD + Opt+C Multi-Page Capture). Ready.")
     }
 
     func setupHotkeys() {
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { (_, theEvent, userData) -> OSStatus in
+            guard let userData = userData, let theEvent = theEvent else { return OSStatus(eventNotHandledErr) }
             var hkID = EventHotKeyID()
             GetEventParameter(theEvent, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &hkID)
-            let del = Unmanaged<AppDelegate>.fromOpaque(userData!).takeUnretainedValue()
-            DispatchQueue.main.async { del.handleHotkey(hkID.id) }
+            let delegate = Unmanaged<AppDelegate>.fromOpaque(userData).takeUnretainedValue()
+            DispatchQueue.main.async { delegate.handleHotkey(hkID.id) }
             return noErr
         }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), nil)
 
         let opt = UInt32(optionKey)
-        func regHK(_ code: Int, _ id: UInt32) {
+        let regHK: (Int, UInt32) -> Void = { key, id in
             var ref: EventHotKeyRef?
-            RegisterEventHotKey(UInt32(code), opt, EventHotKeyID(signature: OSType(0x5356), id: id), GetApplicationEventTarget(), 0, &ref)
+            RegisterEventHotKey(UInt32(key), opt, EventHotKeyID(signature: OSType(0x5356), id: id), GetApplicationEventTarget(), 0, &ref)
         }
 
         let binds: [(UInt32, Int)] = [
-            (1, kVK_ANSI_S),             // Option + S : Solve & Type
-            (2, kVK_ANSI_T),             // Option + T : Diagnose Test Console Drawer
-            (3, kVK_ANSI_Z),             // Option + Z : Stealth Visibility Toggle
-            (4, kVK_ANSI_I),             // Option + I : Interactive Mouse Toggle
-            (5, kVK_ANSI_LeftBracket),   // Option + [ : Scale HUD Down (0.90x)
-            (6, kVK_ANSI_RightBracket),  // Option + ] : Scale HUD Up (1.10x)
-            (7, kVK_ANSI_Minus),         // Option + - : Decrease Opacity (-0.20)
-            (8, kVK_ANSI_Equal),         // Option + = : Increase Opacity (+0.20)
-            (9, kVK_DownArrow),          // Option + Down : Scroll Content Down (+350px)
-            (10, kVK_UpArrow),           // Option + Up : Scroll Content Up (-350px)
-            (11, kVK_ANSI_R),            // Option + R : Reset Buffers & State to IDLE
-            (12, kVK_ANSI_X),            // Option + X : Panic Abort
-            (13, kVK_ANSI_Q)             // Option + Q : Clean Quit
+            (1, kVK_ANSI_S),             // Option + S : Solve (uses stitched pages + current view)
+            (2, kVK_ANSI_T),             // Option + T : Diagnose failing tests / console
+            (3, kVK_ANSI_Z),             // Option + Z : Show / hide HUD window
+            (4, kVK_ANSI_I),             // Option + I : Toggle mouse interactivity
+            (5, kVK_ANSI_LeftBracket),   // Option + [ : Scale down (0.90x)
+            (6, kVK_ANSI_RightBracket),  // Option + ] : Scale up (1.10x)
+            (7, kVK_ANSI_Minus),         // Option + - : Opacity -20%
+            (8, kVK_ANSI_Equal),         // Option + = : Opacity +20%
+            (9, kVK_DownArrow),          // Option + Down : Scroll down (+350px)
+            (10, kVK_UpArrow),           // Option + Up : Scroll up (-350px)
+            (11, kVK_ANSI_R),            // Option + R : Reset pages & HUD
+            (12, kVK_ANSI_X),            // Option + X : Cancel active request & hide
+            (13, kVK_ANSI_Q),            // Option + Q : Clean quit
+            (14, kVK_ANSI_C)             // Option + C : Capture & stitch page
         ]
-        for (id, code) in binds { regHK(code, id) }
+        for (id, key) in binds { regHK(key, id) }
 
-        // Candidate swallow list covering all dead-key producing chords
-        // Preserves native navigation (Option + Left/Right Arrow) by excluding them
+        // Swallow all remaining Option + key chords so stray symbols never leak into editors.
         let allCandidateKeys: [Int] = [
             kVK_ANSI_A, kVK_ANSI_B, kVK_ANSI_C, kVK_ANSI_D, kVK_ANSI_E, kVK_ANSI_F, kVK_ANSI_G, kVK_ANSI_H,
             kVK_ANSI_I, kVK_ANSI_J, kVK_ANSI_K, kVK_ANSI_L, kVK_ANSI_M, kVK_ANSI_N, kVK_ANSI_O, kVK_ANSI_P,
@@ -769,188 +974,232 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func handleHotkey(_ id: UInt32) {
         switch id {
-        case 1: triggerSolvePipeline()
-        case 2: triggerDiagnosticPipeline()
-        case 3: toggleOverlayVisibility()
-        case 4: toggleOverlayInteractivity()
-        case 5: scaleOverlay(0.90)
-        case 6: scaleOverlay(1.10)
-        case 7: adjustOpacity(-0.20)
-        case 8: adjustOpacity(+0.20)
-        case 9: scrollOverlay(delta: 350)
-        case 10: scrollOverlay(delta: -350)
+        case 1:  triggerSolvePipeline()
+        case 2:  triggerDiagnosticPipeline()
+        case 3:  toggleHUDVisibility()
+        case 4:  toggleHUDInteractivity()
+        case 5:  scaleHUD(0.90)
+        case 6:  scaleHUD(1.10)
+        case 7:  adjustOpacity(-0.20)
+        case 8:  adjustOpacity(+0.20)
+        case 9:  scrollHUD(delta: 350)
+        case 10: scrollHUD(delta: -350)
         case 11: resetAll()
-        case 12: panicAbort()
+        case 12: cancelAndHide()
         case 13: cleanQuit()
+        case 14: triggerCapturePage()
         default: break
         }
     }
 
-    func handleProgressState(_ state: PillState) { pillView.applyState(state) }
-
-    func scrollOverlay(delta: Int) {
-        let script = "window.scrollBy({top: \(delta), behavior: 'smooth'});"
-        diagnosticWebView.evaluateJavaScript(script, completionHandler: nil)
-        print("📜 Scrolled Spatial HUD \(delta > 0 ? "Down" : "Up") (\(delta)px)")
+    func scrollHUD(delta: CGFloat) {
+        let script = "window.scrollBy({top: \(Int(delta)), behavior: 'smooth'});"
+        hudWebView.evaluateJavaScript(script, completionHandler: nil)
     }
 
-    func scaleOverlay(_ factor: CGFloat) {
-        guard let screen = diagnosticPanel.screen ?? NSScreen.main else { return }
+    func scaleHUD(_ factor: CGFloat) {
+        guard let screen = hudPanel.screen ?? NSScreen.main else { return }
         let s = screen.visibleFrame
-        let f = diagnosticPanel.frame
-
-        let targetW = f.width * factor
-        let targetH = f.height * factor
-
-        let maxW = s.width * 0.75
-        let maxH = s.height * 0.92
-        let minW: CGFloat = 340
-        let minH: CGFloat = 380
-
-        let clampedW = min(maxW, max(minW, targetW))
-        let clampedH = min(maxH, max(minH, targetH))
-
-        // Anchor to top-right corner (f.maxX, f.maxY)
-        let newX = f.maxX - clampedW
-        let newY = f.maxY - clampedH
-        let newFrame = NSRect(x: newX, y: newY, width: clampedW, height: clampedH)
-
-        diagnosticPanel.setFrame(newFrame, display: true, animate: false)
-        print("📐 Scaled Spatial HUD: \(Int(clampedW))x\(Int(clampedH))")
+        let f = hudPanel.frame
+        let clampedW = min(s.width * 0.85, max(360, f.width * factor))
+        let clampedH = min(s.height, max(380, f.height * factor))
+        let newX = max(s.minX, min(s.maxX - clampedW, f.maxX - clampedW))
+        let newY = max(s.minY, min(s.maxY - clampedH, f.maxY - clampedH))
+        hudPanel.setFrame(NSRect(x: newX, y: newY, width: clampedW, height: clampedH), display: true, animate: false)
     }
 
     func adjustOpacity(_ delta: CGFloat) {
         currentOpacity = min(1.0, max(0.20, ((currentOpacity + delta) * 100).rounded() / 100.0))
-        diagnosticPanel.alphaValue = currentOpacity
-        if diagnosticPanel.alphaValue > 0.05 {
-            diagnosticPanel.orderFront(nil)
-        }
-        print("🌓 Spatial HUD Opacity: \(Int((currentOpacity * 100).rounded()))%")
+        hudPanel.alphaValue = currentOpacity
+        hudPanel.orderFront(nil)
+        let pct = Int((currentOpacity * 100).rounded())
+        let js = """
+        (function() {
+            var el = document.getElementById('hud-opacity-toast');
+            if (!el) {
+                el = document.createElement('div');
+                el.id = 'hud-opacity-toast';
+                el.style.cssText = 'position:fixed;bottom:16px;right:16px;background:rgba(15,23,42,0.92);color:#38bdf8;border:1px solid rgba(56,189,248,0.45);padding:5px 12px;border-radius:6px;font-size:11px;font-weight:700;font-family:-apple-system,sans-serif;z-index:99999;pointer-events:none;transition:opacity 0.25s ease;';
+                document.body.appendChild(el);
+            }
+            el.textContent = 'OPACITY: \(pct)%';
+            el.style.opacity = '1';
+            clearTimeout(window.__opTimer);
+            window.__opTimer = setTimeout(function() { el.style.opacity = '0'; }, 1200);
+        })();
+        """
+        hudWebView.evaluateJavaScript(js, completionHandler: nil)
+        print("🌓 SpatialVision Opacity: \(pct)%")
     }
 
-    func toggleOverlayVisibility() {
-        let isVisible = diagnosticPanel.alphaValue > 0.05
+    func toggleHUDVisibility() {
+        let isVisible = hudPanel.alphaValue > 0.05
         if isVisible {
-            diagnosticPanel.alphaValue = 0.0
+            hudPanel.alphaValue = 0.0
         } else {
-            diagnosticPanel.alphaValue = currentOpacity
-            diagnosticPanel.orderFront(nil)
+            hudPanel.alphaValue = currentOpacity
+            hudPanel.orderFront(nil)
         }
-        print("👁️ Spatial HUD Visibility: \(!isVisible ? "VISIBLE (\(Int(currentOpacity * 100))%)" : "HIDDEN")")
     }
 
-    func toggleOverlayInteractivity() {
-        diagnosticPanel.isInteractive.toggle()
-        diagnosticPanel.ignoresMouseEvents = !diagnosticPanel.isInteractive
-        if diagnosticPanel.isInteractive {
-            NSApp.activate(ignoringOtherApps: true)
-            diagnosticPanel.makeKeyAndOrderFront(nil)
-            diagnosticPanel.contentView?.layer?.borderColor = NSColor.white.cgColor
-            diagnosticPanel.contentView?.layer?.borderWidth = 2.5
+    func toggleHUDInteractivity() {
+        hudPanel.isInteractive.toggle()
+        hudPanel.ignoresMouseEvents = !hudPanel.isInteractive
+        if hudPanel.isInteractive {
+            hudPanel.contentView?.layer?.borderColor = NSColor.white.cgColor
+            hudPanel.contentView?.layer?.borderWidth = 2.5
         } else {
-            diagnosticPanel.resignKey()
-            diagnosticPanel.contentView?.layer?.borderColor = NSColor(red: 0.15, green: 0.85, blue: 0.95, alpha: 0.85).cgColor
-            diagnosticPanel.contentView?.layer?.borderWidth = 2.0
+            hudPanel.contentView?.layer?.borderColor = NSColor(red: 0.22, green: 0.74, blue: 0.97, alpha: 0.85).cgColor
+            hudPanel.contentView?.layer?.borderWidth = 2.0
         }
-        print("🖱️ Spatial HUD Interactivity: \(diagnosticPanel.isInteractive ? "ENABLED (Clicks Accepted)" : "DISABLED (Pass-Through)")")
+        print("🖱️ SpatialVision Interactivity: \(hudPanel.isInteractive ? "ON" : "OFF (Click-Through)")")
     }
 
-    private func captureScreenOrReportError() async -> ScreenSnapshot? {
-        guard let snap = await SpatialOCRManager.shared.captureFullScreen() else {
-            await MainActor.run { self.pillView.applyState(.error("OCR FAILED")) }
-            return nil
+    func triggerCapturePage() {
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            guard let bundle = await SpatialOCRManager.shared.captureAndStitch(preserveBuffer: true) else {
+                self.pillView.applyState(.error("OCR FAILED"))
+                return
+            }
+            let totalKB = bundle.jpegPages.reduce(0) { $0 + $1.count } / 1024
+            print("📸 Captured page \(bundle.pageCount) (\(bundle.ocrText.count) chars OCR, \(totalKB) KB JPEG total)")
+            self.pillView.applyState(.captured(bundle.pageCount))
+            self.hudWebView.loadHTMLString(
+                HUDRenderer.readyHTML(pages: bundle.pageCount, chars: bundle.ocrText.count),
+                baseURL: nil
+            )
+            self.hudPanel.alphaValue = self.currentOpacity
+            self.hudPanel.orderFront(nil)
         }
-        return snap
     }
 
     func triggerSolvePipeline() {
-        pillView.applyState(.analyzing)
-        Task { [weak self] in
-            guard let self = self, let snap = await self.captureScreenOrReportError() else { return }
-            self.lastProblemText = snap.ocrText
-            let imgKB = (snap.jpegData?.count ?? 0) / 1024
-            print("⚡ Problem & Screen Analyzed (\(snap.ocrText.count) chars OCR, \(imgKB) KB JPEG). Calling Gemini REST...")
+        activeTask?.cancel()
+        let hasPriorPages = SpatialOCRManager.shared.pageCount > 0
+        pillView.applyState(.analyzing(max(1, SpatialOCRManager.shared.pageCount)))
+        hudWebView.loadHTMLString(
+            HUDRenderer.loadingHTML(
+                title: "SOLVING",
+                detail: hasPriorPages ? "Combining stitched pages + current screen and calling Gemini..." : "Capturing screen (OCR + JPEG) and calling Gemini..."
+            ),
+            baseURL: nil
+        )
+        hudPanel.alphaValue = currentOpacity
+        hudPanel.orderFront(nil)
+
+        activeTask = Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            guard let bundle = await SpatialOCRManager.shared.captureAndStitch(preserveBuffer: hasPriorPages) else {
+                self.pillView.applyState(.error("OCR FAILED"))
+                self.hudWebView.loadHTMLString(HUDRenderer.errorHTML(title: "CAPTURE FAILED", message: "Could not read screen. Check Screen & System Audio Recording permission."), baseURL: nil)
+                return
+            }
+            if Task.isCancelled { return }
+            let totalKB = bundle.jpegPages.reduce(0) { $0 + $1.count } / 1024
+            print("⚡ Solving \(bundle.pageCount) page(s) (\(bundle.ocrText.count) chars OCR, \(totalKB) KB JPEG)...")
+            self.pillView.applyState(.analyzing(bundle.pageCount))
 
             do {
-                let code = try await GeminiRESTClient.shared.requestSolution(screenText: snap.ocrText, imageData: snap.jpegData)
-                self.lastGeneratedCode = code
-                print("🎯 Optimal Code Generated (\(code.count) chars). Beginning Biometric Typing...")
-                await MainActor.run {
-                    BiometricTyper.shared.typeCode(code, starterCode: snap.ocrText) { [weak self] state in
-                        self?.handleProgressState(state)
-                    }
+                let answer = try await GeminiRESTClient.shared.requestSolution(bundle: bundle)
+                if Task.isCancelled { return }
+                let rendered = HUDRenderer.answerHTML(answer: answer, isDiagnostic: false, pageCount: bundle.pageCount)
+                if !rendered.extractedCode.isEmpty {
+                    self.lastGeneratedCode = rendered.extractedCode
                 }
+                self.hudWebView.loadHTMLString(rendered.html, baseURL: nil)
+                self.hudPanel.alphaValue = self.currentOpacity
+                self.hudPanel.orderFront(nil)
+                self.pillView.applyState(.solutionReady)
+            } catch is CancellationError {
+                return
             } catch {
-                print("❌ REST Intelligence Error: \(error.localizedDescription)")
-                await MainActor.run {
-                    self.pillView.applyState(.error(error.localizedDescription.contains("API_KEY") ? "NO API KEY" : "REST ERROR"))
-                }
+                print("❌ Solve Error: \(error.localizedDescription)")
+                let title = error.localizedDescription.contains("API_KEY") ? "NO API KEY" : "SOLVE ERROR"
+                self.pillView.applyState(.error(title))
+                self.hudWebView.loadHTMLString(HUDRenderer.errorHTML(title: title, message: error.localizedDescription), baseURL: nil)
             }
         }
     }
 
     func triggerDiagnosticPipeline() {
-        if case .evaluating = pillView.currentState {
-            print("⚠️ Diagnostic evaluation already in progress. Please wait..."); return
-        }
+        activeTask?.cancel()
         pillView.applyState(.evaluating)
+        hudWebView.loadHTMLString(
+            HUDRenderer.loadingHTML(title: "DIAGNOSING", detail: "Reading test failure / console output and comparing with your solution..."),
+            baseURL: nil
+        )
+        hudPanel.alphaValue = currentOpacity
+        hudPanel.orderFront(nil)
 
-        Task { [weak self] in
-            guard let self = self, let snap = await self.captureScreenOrReportError() else { return }
-            let imgKB = (snap.jpegData?.count ?? 0) / 1024
-            print("🔍 Diagnosing Screen & Test Console Drawer (\(snap.ocrText.count) chars OCR, \(imgKB) KB JPEG)...")
+        activeTask = Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            guard let bundle = await SpatialOCRManager.shared.captureAndStitch(preserveBuffer: true) else {
+                self.pillView.applyState(.error("OCR FAILED"))
+                self.hudWebView.loadHTMLString(HUDRenderer.errorHTML(title: "CAPTURE FAILED", message: "Could not read screen."), baseURL: nil)
+                return
+            }
+            if Task.isCancelled { return }
+            let totalKB = bundle.jpegPages.reduce(0) { $0 + $1.count } / 1024
+            print("🔍 Diagnosing console with \(bundle.pageCount) page(s) (\(bundle.ocrText.count) chars OCR, \(totalKB) KB JPEG)...")
 
             do {
-                let diagnosticHTML = try await GeminiRESTClient.shared.requestDiagnosticAssistance(
-                    screenText: snap.ocrText,
-                    previousSolution: self.lastGeneratedCode,
-                    imageData: snap.jpegData
+                let answer = try await GeminiRESTClient.shared.requestDiagnosticAssistance(
+                    bundle: bundle,
+                    previousSolution: self.lastGeneratedCode
                 )
-                let formattedHTML = GeminiRESTClient.shared.formatDiagnosticHTML(diagnosticHTML)
-
-                await MainActor.run {
-                    self.diagnosticWebView.loadHTMLString(formattedHTML, baseURL: nil)
-                    self.diagnosticPanel.alphaValue = self.currentOpacity
-                    self.diagnosticPanel.orderFront(nil)
-                    self.pillView.applyState(.diagnosticReady)
-                    print("✨ Diagnostic Analysis Rendered to Spatial HUD.")
+                if Task.isCancelled { return }
+                let rendered = HUDRenderer.answerHTML(answer: answer, isDiagnostic: true, pageCount: bundle.pageCount)
+                if !rendered.extractedCode.isEmpty {
+                    self.lastGeneratedCode = rendered.extractedCode
                 }
+                self.hudWebView.loadHTMLString(rendered.html, baseURL: nil)
+                self.hudPanel.alphaValue = self.currentOpacity
+                self.hudPanel.orderFront(nil)
+                self.pillView.applyState(.diagnosticReady)
+            } catch is CancellationError {
+                return
             } catch {
                 print("❌ Diagnostic Error: \(error.localizedDescription)")
-                await MainActor.run { self.pillView.applyState(.error("DIAG ERROR")) }
+                self.pillView.applyState(.error("DIAG ERROR"))
+                self.hudWebView.loadHTMLString(HUDRenderer.errorHTML(title: "DIAG ERROR", message: error.localizedDescription), baseURL: nil)
             }
         }
     }
 
-    private func hideDiagnosticOverlay() {
-        diagnosticPanel.alphaValue = 0.0
-        diagnosticPanel.isInteractive = false
-        diagnosticPanel.ignoresMouseEvents = true
-        diagnosticPanel.contentView?.layer?.borderColor = NSColor(red: 0.15, green: 0.85, blue: 0.95, alpha: 0.85).cgColor
-        diagnosticPanel.contentView?.layer?.borderWidth = 2.0
-        pillView.applyState(.idle)
+    func cancelAndHide() {
+        activeTask?.cancel()
+        activeTask = nil
+        hudPanel.alphaValue = 0.0
+        hudPanel.isInteractive = false
+        hudPanel.ignoresMouseEvents = true
+        let pages = SpatialOCRManager.shared.pageCount
+        pillView.applyState(pages > 0 ? .captured(pages) : .idle)
+        print("🛑 Cancelled active request & hid HUD.")
     }
 
     func resetAll() {
-        BiometricTyper.shared.cancel()
+        activeTask?.cancel()
+        activeTask = nil
         SpatialOCRManager.shared.reset()
-        lastProblemText = ""; lastGeneratedCode = ""; lastStarterCode = ""
-        hideDiagnosticOverlay()
-        print("🔄 SpatialVision State, Buffers & Overlay Reset to IDLE.")
-    }
-
-    func panicAbort() {
-        BiometricTyper.shared.cancel()
-        hideDiagnosticOverlay()
-        print("🛑 PANIC ABORT TRIGGERED: Typing halted instantly and overlay hidden.")
+        lastGeneratedCode = ""
+        hudPanel.isInteractive = false
+        hudPanel.ignoresMouseEvents = true
+        hudPanel.contentView?.layer?.borderColor = NSColor(red: 0.22, green: 0.74, blue: 0.97, alpha: 0.85).cgColor
+        hudPanel.contentView?.layer?.borderWidth = 2.0
+        hudWebView.loadHTMLString(HUDRenderer.readyHTML(pages: 0, chars: 0), baseURL: nil)
+        hudPanel.alphaValue = currentOpacity
+        hudPanel.orderFront(nil)
+        pillView.applyState(.idle)
+        print("🔄 SpatialVision reset (ready for next question).")
     }
 
     func cleanQuit() {
-        BiometricTyper.shared.cancel()
-        hideDiagnosticOverlay()
+        activeTask?.cancel()
+        activeTask = nil
         close(lock)
         unlink("/tmp/com.swikar.spatialvision.lock")
-        print("👋 SpatialVision Clean Quit. Exiting...")
+        print("👋 SpatialVision Clean Quit.")
         exit(0)
     }
 }
