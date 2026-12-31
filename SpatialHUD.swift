@@ -365,7 +365,7 @@ class GeminiRESTEngine {
 // ============================================================================
 // 4. Autonomous Multimodal Application Controller (Apple Silicon M5 Pro)
 // ============================================================================
-class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStreamOutput {
+class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScriptMessageHandler, SCStreamOutput {
     var panel: SpatialPanel!
     var webView: DraggableWKWebView!
     var opacity: CGFloat = 1.0
@@ -471,6 +471,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
     var solveCount: Int = 0
 
     var isScreenWatching = false
+    var isSyncingModels = false
+    var lastModelSyncStatus: String = ""
     var lastScreenText: String = ""
     var capturedPageImages: [Data] = []
     var capturedPageOCR: String = ""
@@ -494,6 +496,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, SCStre
 
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .nonPersistent()
+        cfg.userContentController.add(self, name: "modelSync")
 
         webView = DraggableWKWebView(frame: panel.contentView!.bounds, configuration: cfg)
         webView.autoresizingMask = [.width, .height]
@@ -1976,8 +1979,90 @@ struct PythonSyntaxHighlighter {
         webView.loadHTMLString(html, baseURL: nil)
     }
 
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "modelSync" {
+            triggerModelSync()
+        }
+    }
+
+    func triggerModelSync() {
+        guard !isSyncingModels else { return }
+        isSyncingModels = true
+        updateSyncUI(busy: true, statusText: "Checking Google & testing speed...")
+
+        let scriptPath = NSString(string: "~/TechProject/CortexGlass/scripts/update_models.py").expandingTildeInPath
+        let pythonCandidates = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"]
+        guard FileManager.default.fileExists(atPath: scriptPath),
+              let pythonBin = pythonCandidates.first(where: { FileManager.default.fileExists(atPath: $0) }) else {
+            isSyncingModels = false
+            lastModelSyncStatus = "Script not found"
+            updateSyncUI(busy: false, statusText: "⚠️ update_models.py not found")
+            return
+        }
+
+        Task.detached(priority: .utility) { [weak self] in
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: pythonBin)
+            proc.arguments = [scriptPath, "--apply"]
+            let outPipe = Pipe()
+            let errPipe = Pipe()
+            proc.standardOutput = outPipe
+            proc.standardError = errPipe
+
+            var ok = false
+            var summary = "Sync failed"
+            if (try? proc.run()) != nil {
+                proc.waitUntilExit()
+                let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                let outStr = String(data: outData, encoding: .utf8) ?? ""
+                let errStr = String(data: errData, encoding: .utf8) ?? ""
+                if !outStr.isEmpty { print(outStr) }
+                if !errStr.isEmpty { print(errStr) }
+                if proc.terminationStatus == 0 {
+                    ok = true
+                    if let line = outStr.components(separatedBy: .newlines).reversed().first(where: { $0.hasPrefix("SUMMARY:") }) {
+                        summary = String(line.dropFirst("SUMMARY:".count)).trimmingCharacters(in: .whitespaces)
+                    } else {
+                        summary = "Models synced"
+                    }
+                } else {
+                    summary = errStr.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: .newlines).last ?? "Sync error (\(proc.terminationStatus))"
+                }
+            }
+
+            await MainActor.run {
+                guard let self = self else { return }
+                self.isSyncingModels = false
+                let badge = ok ? "✅ \(summary)" : "⚠️ \(String(summary.prefix(48)))"
+                self.lastModelSyncStatus = badge
+                if !self.isSolving && !self.isSessionRecording {
+                    self.renderIdleHUD()
+                } else {
+                    self.updateSyncUI(busy: false, statusText: badge)
+                }
+            }
+        }
+    }
+
+    private func updateSyncUI(busy: Bool, statusText: String) {
+        let escaped = escapeHtml(statusText).replacingOccurrences(of: "'", with: "\\'")
+        let btnLabel = busy ? "⏳ Checking..." : "⟳ Update Models"
+        let disabledExpr = busy ? "true" : "false"
+        let js = """
+        (function() {
+            var b = document.getElementById('sync-models-btn');
+            var s = document.getElementById('sync-models-status');
+            if (b) { b.textContent = '\(btnLabel)'; b.disabled = \(disabledExpr); b.style.opacity = \(busy ? "'0.65'" : "'1'"); }
+            if (s) { s.textContent = '\(escaped)'; }
+        })();
+        """
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
     func renderIdleHUD() {
-        let preferredModel = GeminiRESTEngine.resolvedPreferredModel()
+        let activeCascade = GeminiRESTEngine.resolvedCandidateModels()
+        let preferredModel = activeCascade.first ?? GeminiRESTEngine.defaultModel
         let thinkingLabel: String
         if preferredModel.hasPrefix("gemini-2.5") {
             let budget = Int(ProcessInfo.processInfo.environment["GEMINI_THINKING_BUDGET"] ?? "512") ?? 512
@@ -1988,6 +2073,9 @@ struct PythonSyntaxHighlighter {
         }
         let modelBadge = "\(preferredModel) • \(thinkingLabel)"
         let themeBadge = isDaylightTheme() ? "☀️ Daylight" : "🌙 Night"
+        let syncStatusText = lastModelSyncStatus.isEmpty ? "\(activeCascade.count) models active" : lastModelSyncStatus
+        let syncBtnLabel = isSyncingModels ? "⏳ Checking..." : "⟳ Update Models"
+        let syncDisabledAttr = isSyncingModels ? " disabled style=\"opacity:0.65;padding:4px 12px;font-size:10.5px;\"" : " style=\"padding:4px 12px;font-size:10.5px;border-color:rgba(14,165,233,0.45);color:var(--accent);\""
 
         let modeSectionHtml: String
         let footerRightHtml: String
@@ -2052,6 +2140,10 @@ struct PythonSyntaxHighlighter {
                 <span class="pill pill-latency">\(modelBadge)</span>
                 <span class="pill pill-latency">\(themeBadge)</span>
                 <span class="pill pill-ready">Active: \(currentMode.tag)</span>
+            </div>
+            <div style="display: flex; justify-content: center; align-items: center; gap: 8px; margin-top: 10px;">
+                <button id="sync-models-btn" class="copy-btn"\(syncDisabledAttr) onclick="if(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.modelSync){window.webkit.messageHandlers.modelSync.postMessage('sync');}">\(syncBtnLabel)</button>
+                <span id="sync-models-status" style="font-size: 10.5px; color: var(--text-muted);">\(escapeHtml(syncStatusText))</span>
             </div>
         </div>
 

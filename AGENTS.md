@@ -365,6 +365,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Decision**: Added `GeminiRESTEngine.defaultCascade` and `resolvedCandidateModels()` in `SpatialHUD.swift` to read the Gemini cascade dynamically from `~/.config/overlay/models.txt` on every request (ignoring comments/blank lines, honoring optional `GEMINI_MODEL` override first, and falling back to the hardcoded 7-model cascade if missing/empty). Added stdlib-only `scripts/update_models.py` supporting `--list-only` (0 quota), dry-run SSE benchmarking, and `--apply` (backs up to `models.txt.bak`, `chmod 600`, preserves temp-`429` current models, excludes `limit: 0` paid-only / `404` / `400` / `503` / slow models, aborts if `< 2` viable models remain).
 * **Engineering Rationale**: Enables safe, repeatable Gemini model discovery, latency verification, and cascade updates with **zero Swift recompiles and zero macOS TCC permission re-adds** — while preventing blind auto-adoption of paid-only, broken, or incompatible models.
 
+### ADR-047: On-Demand `⟳ Update Models` Button & Sticky Canary Ranking (`models.txt`)
+* **Status**: Accepted & Implemented
+* **Decision**: Added an on-demand **`⟳ Update Models`** button inside `renderIdleHUD()`'s welcome card (positioned below the top 85px `DraggableWKWebView` drag zone) wired via `WKScriptMessageHandler` (`modelSync`) to execute `scripts/update_models.py --apply` asynchronously with zero focus theft and zero Swift rebuilds. Upgraded `update_models.py` ranking to **sticky canary semantics**: drops only retired/unusable models (`404`, `400`, paid-only `limit: 0`), keeps proven models at the bottom on transient `429`/`503`/timeouts, promotes newly verified fast non-alias models to the active list, backs up `models.txt.bak`, and prints a concise `SUMMARY:` status line back to the HUD. Also changed `renderIdleHUD()`'s model badge to display `resolvedCandidateModels().first`.
+* **Engineering Rationale**: Gives the candidate explicit one-click control before an interview or assessment instead of an invisible background cron job, while ensuring transient API congestion never drops proven backup models.
+
 ---
 
 ## 5. Build & Compilation Commands & Non-IDE Launching

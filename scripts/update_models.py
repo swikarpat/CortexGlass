@@ -198,6 +198,16 @@ def benchmark_model(api_key: str, model: str, timeout_s: float) -> dict:
         return {"model": model, "status": "TIMEOUT/ERR", "ttft": None, "total": total, "note": str(exc)[:70]}
 
 
+def is_duplicate_alias(model: str, pool: set[str]) -> bool:
+    if model in ("gemini-flash-lite-latest", "gemini-flash-latest", "gemini-pro-latest"):
+        return True
+    if model.endswith("-preview"):
+        base = model.removesuffix("-preview")
+        if base in pool:
+            return True
+    return False
+
+
 def build_proposed_cascade(
     current: list[str],
     results: list[dict],
@@ -205,33 +215,46 @@ def build_proposed_cascade(
     max_models: int,
 ) -> list[str]:
     by_model = {r["model"]: r for r in results}
-    kept: list[str] = []
+    pool = set(by_model.keys())
+    fast_current: list[str] = []
+    slow_or_temp_current: list[str] = []
 
-    # 1. Preserve currently proven models if OK within budget or merely temp rate-limited.
+    # 1. Existing proven models:
+    #    - OK within budget -> stay near the top in existing priority order.
+    #    - Temp 429 / 503 / timeout -> KEEP at the bottom (never drop on a transient hiccup).
+    #    - HTTP_404 / HTTP_400 / PAID_ONLY -> DROP (retired or unusable on Free Tier).
     for m in current:
         r = by_model.get(m)
         if not r:
             continue
         if r["status"] == "OK" and (r["ttft"] or 99) <= max_ttft:
-            kept.append(m)
-        elif r["status"] == "RATE_LIMITED":
-            kept.append(m)
+            fast_current.append(m)
+        elif r["status"] in ("OK", "RATE_LIMITED", "HTTP_503", "TIMEOUT/ERR", "EMPTY"):
+            slow_or_temp_current.append(m)
 
-    # 2. Add newly discovered fast OK models (fastest TTFT first, flash/lite naturally win).
+    # 2. Brand-new fast OK models (excluding redundant aliases).
     new_ok = [
         r
         for r in results
-        if r["model"] not in kept
+        if r["model"] not in fast_current
+        and r["model"] not in slow_or_temp_current
         and r["status"] == "OK"
         and (r["ttft"] or 99) <= max_ttft
+        and not is_duplicate_alias(r["model"], pool)
     ]
     new_ok.sort(key=lambda r: (r["ttft"] if r["ttft"] is not None else 99.0, r["total"]))
-    for r in new_ok:
-        if len(kept) >= max_models:
-            break
-        kept.append(r["model"])
 
-    return kept[:max_models]
+    merged = list(fast_current)
+    for r in new_ok:
+        if len(merged) >= max_models:
+            break
+        merged.append(r["model"])
+    for m in slow_or_temp_current:
+        if len(merged) >= max_models:
+            break
+        merged.append(m)
+
+    return merged[:max_models]
 
 
 def write_models_file(models: list[str]) -> None:
@@ -295,11 +318,22 @@ def main() -> None:
 
     if proposed == current and MODELS_FILE.is_file():
         print("No changes needed — models.txt is already up to date.")
+        print(f"SUMMARY: Up to date ({len(proposed)} models)")
         return
 
+    added = [m for m in proposed if m not in current]
+    removed = [m for m in current if m not in proposed]
     write_models_file(proposed)
     print(f"Applied updated cascade to {MODELS_FILE} (backup: {BACKUP_FILE if BACKUP_FILE.is_file() else 'none'}).")
     print("SpatialHUD picks this up automatically on the next Opt + Return — no rebuild required.")
+    parts = [f"{len(proposed)} models"]
+    if added:
+        parts.append(f"+{len(added)} new")
+    if removed:
+        parts.append(f"-{len(removed)} retired")
+    if not added and not removed:
+        parts.append("reordered by speed")
+    print("SUMMARY: " + ", ".join(parts))
 
 
 if __name__ == "__main__":
