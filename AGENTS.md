@@ -360,6 +360,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Decision**: Deleted `SpatialVision.swift`, the compiled `SpatialVision` binary, and `/Applications/SpatialVision.app`, and stripped live `SpatialVision` entries from `.gitignore`, `readme.md`, and `AGENTS.md` (component map, hotkey table, and build commands). Left `SpatialHUD.swift` source untouched (keeping only its single benign comment mentioning `Opt + Q`) so the deployed `/Applications/SpatialHUD.app` binary remains exact without rebuilding.
 * **Engineering Rationale**: With multi-page `Opt + S` capture and solo assessment support now consolidated inside `SpatialHUD`, maintaining or leaving a second duplicate daemon creates needless clutter and risk of launching the wrong app (`Option + Q` collision).
 
+### ADR-046: Hot-Reloadable `~/.config/overlay/models.txt` & `scripts/update_models.py`
+* **Status**: Accepted & Implemented
+* **Decision**: Added `GeminiRESTEngine.defaultCascade` and `resolvedCandidateModels()` in `SpatialHUD.swift` to read the Gemini cascade dynamically from `~/.config/overlay/models.txt` on every request (ignoring comments/blank lines, honoring optional `GEMINI_MODEL` override first, and falling back to the hardcoded 7-model cascade if missing/empty). Added stdlib-only `scripts/update_models.py` supporting `--list-only` (0 quota), dry-run SSE benchmarking, and `--apply` (backs up to `models.txt.bak`, `chmod 600`, preserves temp-`429` current models, excludes `limit: 0` paid-only / `404` / `400` / `503` / slow models, aborts if `< 2` viable models remain).
+* **Engineering Rationale**: Enables safe, repeatable Gemini model discovery, latency verification, and cascade updates with **zero Swift recompiles and zero macOS TCC permission re-adds** — while preventing blind auto-adoption of paid-only, broken, or incompatible models.
+
 ---
 
 ## 5. Build & Compilation Commands & Non-IDE Launching

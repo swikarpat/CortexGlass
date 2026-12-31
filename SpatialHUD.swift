@@ -118,6 +118,16 @@ struct ConversationTurn: Sendable {
 class GeminiRESTEngine {
     static let shared = GeminiRESTEngine()
     static let defaultModel = "gemini-3-flash-preview"
+    static let defaultCascade = [
+        "gemini-3-flash-preview",
+        "gemini-3.1-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-4-hydrogen",
+        "gemini-helium",
+        "gemini-3.6-flash",
+        "gemini-3.8-flash"
+    ]
+    static let modelsConfigPath = "~/.config/overlay/models.txt"
     static let defaultThinkingLevel = "LOW"
     private var activeTask: Task<Void, Never>?
 
@@ -138,6 +148,27 @@ class GeminiRESTEngine {
             return env
         }
         return defaultModel
+    }
+
+    static func resolvedCandidateModels() -> [String] {
+        var list: [String] = []
+        let path = NSString(string: modelsConfigPath).expandingTildeInPath
+        if let content = try? String(contentsOfFile: path, encoding: .utf8) {
+            for raw in content.components(separatedBy: .newlines) {
+                let line = raw.components(separatedBy: "#").first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if !line.isEmpty && !list.contains(line) {
+                    list.append(line)
+                }
+            }
+        }
+        if list.isEmpty {
+            list = defaultCascade
+        }
+        if let env = ProcessInfo.processInfo.environment["GEMINI_MODEL"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !env.isEmpty {
+            list = [env] + list.filter { $0 != env }
+        }
+        return list
     }
 
     static func resolvedThinkingLevel() -> String {
@@ -190,11 +221,7 @@ class GeminiRESTEngine {
         let capturedImageDatas = imageDatas
 
         activeTask = Task.detached(priority: .userInitiated) {
-            let preferredModel = GeminiRESTEngine.resolvedPreferredModel()
-            var candidateModels = [preferredModel]
-            for fallback in ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-helium", "gemini-3.6-flash", "gemini-3.8-flash"] {
-                if !candidateModels.contains(fallback) { candidateModels.append(fallback) }
-            }
+            let candidateModels = GeminiRESTEngine.resolvedCandidateModels()
             var lastErrorMsg = "Failed to connect"
 
             // Build multi-turn contents once; attach current screenshot only to the latest user turn.
