@@ -36,11 +36,11 @@ The architecture bridges low-level macOS system APIs (`ScreenCaptureKit`, `Carbo
 * **Headless DOM Automation:** Evaluates non-intrusive JavaScript injection payloads to scrub web chrome (removing sidebars, application navigation drawers, and decorative headers) while binding directly to the LLM's active `contenteditable` nodes.
 * **Anti-Fingerprinting Protections:** Employs client scripts to sanitize browser environment flags (e.g., undefining `navigator.webdriver`) to ensure uninterrupted web-socket streaming and dynamic model interaction within hardened runtime containers.
 
-### 6. Deterministic Session Audio Tap & Whisper ANE
+### 6. Continuous Session Audio Tap & Whisper Metal (`1.9.6`)
 * **Framework:** `ScreenCaptureKit` system audio stream (`capturesAudio = true`, `excludesCurrentProcessAudio = true`).
-* **Manual Session Capture Engine & 5s Pre-Roll Buffer:** Eliminates brittle VAD auto-triggers. Continuously maintains a 5-second rolling pre-roll buffer (80,000 floats) during idle listening so no opening words are lost when recording starts. Engaging recording via `Option + S` prepends the pre-roll, stops active generation via `button[aria-label*="Stop"]`, and `Option + Return` stops & solves. Audio buffers remain safe up to 10 minutes (16000 samples/sec * 600s).
-* **Multi-Turn Follow-Up Framing:** Automatically tracks round iterations (`solveCount`); follow-up questions in the same session produce targeted code patches and conceptual talking points without rewriting unchanged code.
-* **Inference Target:** Hardware-accelerated `whisper.cpp` (`ggml-base.en.bin`) utilizing 8 performance cores on Apple Silicon M5 Pro for sub-200ms spoken question transcription.
+* **Continuous 1-Hour Listening & 10s Pre-Roll Buffer:** Maintains a 10-second rolling pre-roll buffer (160,000 floats) during idle listening so opening words are never lost. Pressing `Option + S` once starts continuous listening for the full round backed by a 30-second background chunk timer (`DispatchSourceTimer`), RMS silence gating (`< 0.005` skipped — 0% CPU during solo assessments), serialized `whisperQueue` execution, and unique `/tmp/cortex_audio_<UUID>.wav` cleanup.
+* **Rolling Transcript & Multi-Turn Follow-Up Framing:** Every `Option + Return` drains only the short tail since the last chunk, combines `pendingTurnTranscript + tailText` as *latest speech*, promotes prior turns into `earlierSessionTranscript` (`40,000` chars ≈ 60 min for `Opt + 1` / `Opt + 3`; `2,500` chars ≈ 3 min tail for `Opt + 2` Coding), keeps listening silently (`• 🎙️ Live`), and tracks per-mode multi-turn history (last 5 Q&A pairs per mode).
+* **Inference Target:** Homebrew `whisper.cpp 1.9.6` (`ggml 1.3.0`, Metal 4 GPU on Apple M5 Pro) preferring `~/.config/overlay/whisper/ggml-large-v3-turbo-q5_0.bin` (`574 MB`, `-l en`, tech-vocabulary `--prompt` with echo guard), falling back to `small.en` / `ggml-base.en.bin`.
 
 ### 7. Anti-Thrashing Screen OCR & Algorithmic Anchoring
 * **Trigger Isolation:** Autonomous screen diffing loops and character-delta triggers are disabled to eliminate UI thrashing and premature refreshes while the candidate types in website.
@@ -50,27 +50,29 @@ The architecture bridges low-level macOS system APIs (`ScreenCaptureKit`, `Carbo
 * **Algorithmic Anchoring Mandate:** Generative synthesis strictly preserves the candidate's existing algorithmic strategy, data structures, and naming conventions in website, preventing disruptive paradigm shifts.
 
 ### 8. Explicit Mode Routing & Live Prompt Synthesis
-* **Meeting Mode Engine (Tech Locked as Default):** The system initializes to **Tech** by default with autonomous switching disabled to prevent accidental prompt mutations. The candidate explicitly switches formats via dedicated numeric Carbon hotkeys:
-  - **Option + 1 (Tech - Default):** Ultra-lean prompt synthesis (~200 tokens) with `ContextVault.md` and base instructions completely stripped; delivers immediate verbal talking points (restate problem, 2 edge cases, optimal approach with Big-O intuition), and 1-sentence complexity analysis in sub-second streaming latency. Includes a dedicated lean follow-up template for amendments.
-  - **Option + 2 (System Architect):** Capacity estimates, monospace ASCII architecture topology (optimized for Excalidraw / whiteboard), storage sharding, caching strategies, and resilience trade-offs.
-  - **Option + 3 (Leadership):** Structured Scenarios of situations, task and actions
-  - **Option + 4 (Past Project Retrospective):** Anchors strictly on `ContextVault.md` ground truth ($40M+ wire fraud, 10M+ sessions, 50k+ TPS), monospace ASCII architecture diagrams, production incident retrospective, and accepted trade-offs.
+* **Deterministic 3-Mode Engine:** Mode selection is strictly manual via Carbon hotkeys (`Option + A` Auto Mode and `Option + 7 / 8` corner snaps are permanently removed and suppressed). The active mode's border color automatically tints the **`SPATIAL HUD`** title, top mode badge, idle `Active:` pill, and active mode row:
+  - **Option + 1 (Behavioral, Projects & Concepts — Rose):** First-person conversational answers grounded selectively in `ContextVault.md` for behavioral/project questions (never fabricated), or clear practical engineering answers for CS/AI/DB theory.
+  - **Option + 2 (Coding / DSA — Sky Blue):** Python 3 default, human-writable code, minimal targeted patches, Big-O complexity, and 3-bullet *Thought Out Loud* (ignores `ContextVault.md`).
+  - **Option + 3 (System Design — Violet):** `Scope & Assumptions`, `<= 62`-char ASCII architecture + conversational *problem → solution* `STEP-BY-STEP FLOW`, and 5 trade-offs (2-word max headings).
 * **Streamlined Control Hotkeys:**
-  - `Option + S`: Start Session Recording (Listening & Watching, vivid Amber/Red border, caches baseline screen OCR)
-  - `Option + Return`: Stop Session & Solve (Runs Whisper ANE + final screen OCR in parallel, submits prompt; direct single-shot OCR if idle)
+  - `Option + S`: Start continuous 1-hour listening & capture page 1 (repeat while scrolling to stitch up to 4 JPEG pages without interrupting audio)
+  - `Option + Return`: Solve with latest speech + rolling context + stitched pages while keeping listening live (`• 🎙️ Live` in footer)
   - `Option + Q`: Clean Quit Application (`exit(0)`)
-  - `Option + Z`: Stealth HUD Visibility Toggle (Alpha 0.0 <-> current opacity)
-  - `Option + -` / `=`: Adjust HUD Opacity in 20% steps (20%–100%)
+  - `Option + Z`: Stealth HUD Visibility Toggle (`Alpha 0.0 <-> current opacity`)
+  - `Option + -` / `=`: Adjust HUD Opacity in 20% steps (`20%`–`100%`)
   - `Option + [` / `]`: Scale HUD Window (`0.90x` / `1.10x`)
   - `Option + Down` / `Up`: Remote Scroll Down / Up inside HUD
-  - `Option + R`: Silent Session & Memory Reset (Purges audio, stitched pages & history)
-  - *Full Dead-Key Suppression:* Absorbs all other `Option + Key` combinations at the OS level to prevent accidental character leaks (`®`, `´`, `π`, `å`, `œ`, `≈`) into websites while preserving native cursor navigation.
+  - `Option + Left` / `Right` (or `H/J/K/L/U/D`): Zero-focus HUD nudge; `Option + 5 / 6`: Snap Left / Right Edge
+  - `Option + R`: Reset session (stops continuous listening, purges 1-hr transcript, audio, pages & history)
+  - *Full Dead-Key Suppression:* Absorbs all unused `Option + Key` chords (including `Opt + A`, `4`, `7`, `8`, `O`) at the OS level to prevent character leaks (`å`, `¢`, `¶`, `•`, `ø`) while preserving native cursor navigation.
 
 ---
 
 ## Architecture Modules
 
-* **`SpatialHUD.swift` (Unified Multimodal Interview & Assessment Engine)**: Single native daemon combining system audio streaming (10s rolling pre-roll, Whisper ANE transcription), multi-page `Option + S` capture & stitching (up to 4 resized JPEGs + Vision OCR), `Option + Return` SSE streaming via the 7-model Gemini cascade, explicit Manual Mode switching (`Option + 1 / 2 / 3`; `Option + A` removed and suppressed), Daylight full right-half zero-focus UI, and clean quit (`Option + Q`). *(Legacy `SpatialVision.swift` has been retired and merged into `SpatialHUD.swift`.)*
+* **`SpatialHUD.swift` (Unified Multimodal Interview & Assessment Engine)**: Single native daemon combining continuous 1-hour system audio listening (`10s` pre-roll, `whisper.cpp 1.9.6` + `large-v3-turbo-q5_0` Metal 4), multi-page `Option + S` capture & stitching (up to 4 resized JPEGs + Vision OCR), `Option + Return` SSE streaming via the hot-reloadable 8-model Gemini cascade (`~/.config/overlay/models.txt` + in-HUD `⟳ Update Models` button calling `scripts/update_models.py`), deterministic 3-mode switching (`Option + 1 / 2 / 3`) with mode-matched header/title/pill colors, Daylight full right-half zero-focus UI, and clean quit (`Option + Q`).
+* **`gateway/`**: Enterprise observability data plane (FastAPI, `structlog` JSON + PII redaction, OpenTelemetry tracing, Prometheus metrics & alert rules, Grafana dashboard, `MOCK_GEMINI` fault simulator).
+* **`controlplane/`**: Identity, RBAC, PostgreSQL/SQLAlchemy/Alembic migrations, Redis Lua token-bucket quotas, and SHA-256 hash-chained audit ledger.
 
 
 
