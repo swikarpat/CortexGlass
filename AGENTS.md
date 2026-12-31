@@ -380,6 +380,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Decision**: Created `controlplane/` alongside `gateway/` using clean enterprise service naming (zero numeric phase labels) while keeping `SpatialHUD.app` and `gateway/` untouched. Implements RS256 JWT access/refresh tokens with rotation and `jti` revocation, Argon2id-hashed passwords and `cg_live_` API keys (shown once only), least-privilege RBAC (`viewer` / `candidate` / `admin`; self-registration blocks `admin`), PostgreSQL + SQLAlchemy 2 + Alembic migration (`0001_initial_schema`), atomic Redis Lua token-bucket rate limiter (with safe in-memory fallback), and SHA-256 hash-chained `audit_events` with `/v1/audit/verify` tamper detection.
 * **Engineering Rationale**: Mirrors production Data Plane (`gateway/`) vs. Control Plane (`controlplane/`) separation so auth, migrations, distributed quotas, and tamper-evident auditing are cleanly isolated, independently testable, and reusable across services.
 
+### ADR-050: Natural Spoken Problem → Solution Style for System Design (`Opt + 3` & Auto Mode)
+* **Status**: Accepted & Implemented
+* **Decision**: Updated all three System Design prompt templates in `SpatialHUD.swift` (`.systemDesign` initial + all 7 few-shot `FLOW:` examples, `.systemDesign` follow-up, and `.auto` `[MODE: DESIGN]`) to phrase `Scope & Assumptions`, `STEP-BY-STEP FLOW`, and Card 3 trade-off bullets as conversational first-person **problem → solution bridges** (*"Since X, I'll add Y so Z doesn't break"*), explicitly banning stiff textbook phrases while preserving the exact 3-card layout, `<= 62`-char ASCII diagram, and 2-word max headings.
+* **Engineering Rationale**: Under live interview pressure, reading noun-heavy diagram descriptions sounds scripted and increases cognitive friction; problem → solution phrasing directly explains why each component exists and reads naturally aloud.
+
 ---
 
 ## 5. Build & Compilation Commands & Non-IDE Launching

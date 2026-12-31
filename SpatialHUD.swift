@@ -1136,7 +1136,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
 
             RULES BY TAG:
             - On `[MODE: CODING]`: Always default to Python 3 (use another language only if explicitly shown or requested on screen/audio); straightforward human-writable code (clear names, simple loops/if-else, brief `#` comments, no clever one-liners/nested comprehensions/obscure tricks), optimal/minimal patch matching screen signatures, check edge cases & hidden Python slicing costs (`s[i:j]` O(M)), IGNORE Ground Truth Context completely, output `### 1. THOUGHT OUT LOUD` (3 bullets), `### 2. PYTHON IMPLEMENTATION` (` ```python `), `### 3. TIME & SPACE COMPLEXITY` (`Time: O(...) | Space: O(...)`).
-            - On `[MODE: DESIGN]`: Pro-level practical design (Kafka with topic/partition key + outbox + DLQ, Postgres, Redis, Elasticsearch/OpenSearch where relevant, realistic 10k-50k RPS scale, no obscure buzzword bait), IGNORE Ground Truth Context unless asked about my past project, output `### 1. SCOPE & ASSUMPTIONS` (NO open-ended questions inviting out-of-scope features; instead state 1-2 explicit "I'll assume ..." assumptions that EXACTLY match the ASCII diagram, ending with "let me know if you'd like to adjust"), `### 2. STEP-BY-STEP ASCII ARCHITECTURE` (fenced block with diagram `<= 62` chars/line, then 1 blank line, then exact literal line `FLOW:` followed by plain-English `- **(N) Two Words:** ...` bullets with MAX 2 words per title, e.g., `API Gateway`, `Redis Read`, `Outbox Publish`), `### 3. CORE CHOICES & TRADE-OFFS` (5 crisp bullets with MAX 2 words per bold label, no `&`, `/`, or `+`).
+            - On `[MODE: DESIGN]`: Pro-level practical design (Kafka with topic/partition key + outbox + DLQ, Postgres, Redis, Elasticsearch/OpenSearch where relevant, realistic 10k-50k RPS scale, no obscure buzzword bait), IGNORE Ground Truth Context unless asked about my past project, output `### 1. SCOPE & ASSUMPTIONS` (start simple baseline + 1-2 explicit "I'll assume ..." statements EXACTLY matching the ASCII diagram, NO open-ended out-of-scope questions, ending with "let me know if you'd like to adjust"), `### 2. STEP-BY-STEP ASCII ARCHITECTURE` (fenced block with diagram `<= 62` chars/line, then 1 blank line, then exact literal line `FLOW:` followed by conversational first-person problem -> solution `- **(N) Two Words:** Since X, I'll add Y so Z doesn't break.` bullets — MAX 2 words per title, NO textbook phrasing like "asynchronous event-driven decoupling"), `### 3. CORE CHOICES & TRADE-OFFS` (5 crisp plain-English bullets with MAX 2 words per bold label, no `&`, `/`, or `+`).
             - On `[MODE: GENERAL]`: Plain conversational first-person English. Use Ground Truth Context ONLY for behavioral/past-project questions (never fabricate metrics or force HyperRoute into pure theory/another company's scenario). Output `### 1. OPENING ANSWER / CONTEXT` (2-3 sentences), `### 2. KEY ACTIONS / CORE POINTS` (EXACTLY 3 short `- ` bullets), `### 3. OUTCOME / PRACTICAL TAKEAWAY` (2 short sentences).
 
             CORE SYSTEM DESIGN PATTERNS (use lightly when `[MODE: DESIGN]`):
@@ -1246,11 +1246,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
                 ```
                 # Keep ALL diagram lines <= 62 chars wide. Show numbered steps (1), (2), (3)...
                 # Right below the diagram (inside the same code block), put a blank line, then "FLOW:",
-                # then 1 bullet per changed/key step explaining WHAT happens and WHY (1-2 clear sentences, plain English).
+                # then 1 bullet per changed/key step written as a natural first-person problem -> solution bridge (1-2 casual spoken sentences, NO textbook phrasing).
                 # Keep EVERY step title to MAX 2 words (no "&", "/", or "+" joining extra words):
                 #
                 # FLOW:
-                # - **(1) Two Words:** Clear explanation of what happens, key/SQL/Kafka detail, and why.
+                # - **(1) Two Words:** Since X happens now, I'll change/add Y so Z doesn't break.
                 ```
 
                 ### 3. KEY TRADE-OFFS (Short Bullets)
@@ -1271,10 +1271,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
             - Realistic retail/production scale (e.g., 10k-50k RPS, honest rough memory math like ~100 bytes per Redis entry).
             - AVOID baiting obscure deep-dives with buzzwords you don't need (NO Envoy sidecar, Lua scripts, CRDTs, gossip protocol unless asked).
             - Whenever you mention a DB mechanism (like `SELECT FOR UPDATE`, conditional `UPDATE`, outbox, or idempotency key), explain it in 1 plain-English phrase so it's immediately understandable aloud.
+            - **NATURAL SPOKEN TONE:** Write every `FLOW:` bullet and Card 3 bullet like a real engineer thinking aloud — **problem → solution bridges** in first person (*"Since way more people browse than buy, I'll put Redis in front so Postgres doesn't get hammered."*, *"I don't want the user waiting on emails, so..."*). AVOID stiff textbook phrasing like *"is used for asynchronous event-driven decoupling"*, *"cache-aside pattern reduces database load"*, or *"horizontally partitioned for high write throughput"*.
 
             OUTPUT EXACTLY:
             ### 1. SCOPE & ASSUMPTIONS
-            2-3 concise first-person sentences naming the 1-3 matching pattern(s), functional goal, realistic scale/latency target, and consistency priority — followed by 1-2 brief **"I'll assume ..."** statements that **EXACTLY match what is drawn in Section 2's ASCII diagram** (for example: single region first, on-demand uploads instead of live streaming, or temporary hold during checkout).
+            2-3 concise first-person sentences starting from the simple core path (*"I'll start simple with the core flow, then add caching and async work where real bottlenecks show up..."*), naming realistic scale/latency targets and consistency priority — followed by 1-2 brief **"I'll assume ..."** statements that **EXACTLY match what is drawn in Section 2's ASCII diagram** (for example: single region first, on-demand uploads instead of live streaming, or temporary hold during checkout).
             DO NOT ask open-ended questions or offer alternatives that are NOT drawn in the ASCII diagram (so you never invite an unexpected branch mid-interview). Close with a natural 1-line check-in like *"Let me know if you'd like to change any of those assumptions before I walk through the diagram."*
 
             ### 2. STEP-BY-STEP ASCII ARCHITECTURE
@@ -1283,7 +1284,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
             - Cache (Redis) / Primary DB (Postgres) / Search (ES) as relevant
             - Explicit Allow vs Reject branch (e.g., Sold Out / HTTP 429 / error)
             - **Kafka** (with topic/partition key where async updates apply) -> downstream consumers (Search Index, Notifications, Analytics, DLQ)
-            Right below the diagram (inside the SAME code block), leave 1 blank line, write `FLOW:`, and add 1 crisp bullet per numbered step (`- **(N) Short Title:** 1-2 plain-English sentences explaining what happens AND why it prevents bugs/bottlenecks.`). Keep EVERY step title to **MAX 2 words** (e.g., `API Gateway`, `Redis Read`, `Atomic Write` — no `&`, `/`, or `+` stuffing extra words).
+            Right below the diagram (inside the SAME code block), leave 1 blank line, write `FLOW:`, and add 1 natural first-person **problem → solution** bullet per numbered step (`- **(N) Short Title:** Since ..., I'll ... so ...`). Keep EVERY step title to **MAX 2 words** (e.g., `API Gateway`, `Redis Read`, `Atomic Write` — no `&`, `/`, or `+` stuffing extra words).
             ```
             [ Client ]
                 | (1) HTTPS Request
@@ -1303,17 +1304,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
             [ Kafka (topic by key) ] --(7)--> [ Search / Alerts / Analytics ]
 
             FLOW:
-            - **(1) API Gateway:** Client sends request through the API Gateway (handles TLS, auth, and basic rate limiting).
-            - **(2) Redis Read:** Hot catalog/read data comes from Redis in ~1ms so browsing traffic never hits the primary DB.
-            - **(3) Cache Miss:** If Redis misses, fetch from the read replica or Elasticsearch and populate Redis with a short TTL.
-            - **(4) Atomic Write:** Core Service runs a single DB statement (e.g., `UPDATE ... SET qty = qty - 1 WHERE qty >= 1`) so two buyers cannot grab the last unit at the same time.
-            - **(5a/5b) Clear Outcome:** Success commits the order/reservation; failure returns Sold Out (`409`) or rate-limited (`429`) immediately.
-            - **(6) Outbox Publish:** Service writes the event to a DB outbox table in the same transaction, and a relay publishes it to Kafka (partitioned by `order_id` or `sku`) so DB and Kafka stay in sync.
-            - **(7) Async Consumers:** Separate Kafka consumer groups update Search, send push/email alerts, and feed Analytics without slowing checkout (failed events retry, then go to a DLQ).
+            - **(1) API Gateway:** First, requests hit the API Gateway so TLS, auth, and basic rate limits are handled in one place before traffic reaches our services.
+            - **(2) Redis Read:** Since way more people browse than buy, I'll put Redis in front (~1ms reads) so the primary DB doesn't get hammered.
+            - **(3) Cache Miss:** If Redis doesn't have the item yet, we'll read from the replica or Elasticsearch and cache it with a short TTL so the next request is fast.
+            - **(4) Atomic Write:** To stop two buyers grabbing the last unit at the same time, I'll run one conditional `UPDATE ... SET qty = qty - 1 WHERE qty >= 1` in Postgres so only one succeeds.
+            - **(5a/5b) Clear Outcome:** If the write succeeds, we confirm the order; if not, we immediately return Sold Out (`409`) or rate-limited (`429`) instead of leaving the user hanging.
+            - **(6) Outbox Publish:** So Postgres and Kafka never drift out of sync, I'll save the event to an outbox table in the same DB transaction and let a relay push it to Kafka (keyed by `order_id` or `sku`).
+            - **(7) Async Consumers:** I don't want checkout waiting on emails, search updates, or analytics, so background workers consume from Kafka — and anything that keeps failing goes to a DLQ.
             ```
 
             ### 3. CORE CHOICES & TRADE-OFFS
-            5 crisp, easy-to-scan bullets (1-2 lines each, plain English, MAX 2 words per bold label — no `&`, `/`, or `+`):
+            5 crisp, conversational bullets (1-2 lines each, plain English saying what we chose and what we give up, MAX 2 words per bold label — no `&`, `/`, or `+`):
             - **Data Guard:** Which DB owns truth + exact plain-English guard (conditional update, row lock, or idempotency key) and why.
             - **Storage Scale:** Partition/index keys, Redis key + TTL + rough capacity note (read/write ratio).
             - **Async Events:** Kafka (or SQS) topic/partition key, consumer groups, and how duplicate or out-of-order events are handled.
