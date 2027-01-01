@@ -1151,7 +1151,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         case .coding:
             return ("🗣️ Thought Out Loud", "💻 Python Implementation", "⏱️ TIME & SPACE COMPLEXITY", "Copy Code", "solution.py")
         case .systemDesign:
-            return ("📐 Scope & Assumptions", "🏗️ Step-by-Step ASCII Architecture", "⚖️ Core Choices & Trade-offs", "Copy Architecture", "architecture.txt")
+            return ("🧭 Speaking Cues", "🏗️ Step-by-Step ASCII Architecture", "⚖️ Core Choices & Trade-offs", "Copy Architecture", "architecture.txt")
         case .behavioralProjects:
             return ("🗣️ Opening Answer / Context", "⚡ Key Actions / Core Points", "📈 Outcome / Practical Takeaway", "Copy Notes", "snippet.txt")
         }
@@ -1315,8 +1315,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
 
                 ### 2. UPDATED ASCII ARCHITECTURE
                 ```
-                # Keep ALL diagram lines <= 62 chars wide. Show numbered steps (1), (2), (3)...
-                # Right below the diagram (inside the same code block), put a blank line, then "FLOW:",
+                # Keep ALL diagram lines <= 62 chars wide. Number arrows (1), (2), (3)... matching FLOW exactly.
+                # Right below the diagram (inside the same code block), put a blank line, then plain literal "FLOW:",
                 # then 1 bullet per changed/key step written as a natural first-person problem -> solution bridge (1-2 casual spoken sentences, NO textbook phrasing).
                 # Keep EVERY step title to MAX 2 words (no "&", "/", or "+" joining extra words):
                 #
@@ -1339,15 +1339,23 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
 
             STYLE RULE (PRO LEVEL — CLEAR, PRACTICAL, NOT TOO SHORT & NOT OVER-ENGINEERED):
             - Aim for a solid Senior/Staff 6+ YoE interview answer: real production tools (**Kafka**, Postgres, Redis, Elasticsearch/OpenSearch, S3/CDN, SQS/DLQ where they genuinely fit), NOT vague labels like generic "Event Bus".
-            - Realistic retail/production scale (e.g., 10k-50k RPS, honest rough memory math like ~100 bytes per Redis entry).
+            - Realistic retail/production scale (e.g., 10k-50k read RPS / 5k-10k write TPS, honest rough math).
+            - **CONSISTENCY CHECK (CRITICAL):** Your scale numbers MUST match your DB choice! NEVER claim a single Postgres instance handles `50k` write TPS or waits until `10 TB` to shard if write/hot-row contention breaks first. Either scope writes realistically (e.g., `5k-10k` TPS) AND name hot-SKU row contention, OR shard by `store_id`/`region`/key buckets upfront.
+            - **NUMBERING MATCH:** Every `(N)` bullet in `FLOW:` MUST match an `(N)` label actually drawn in the ASCII diagram (zero orphan numbers).
             - AVOID baiting obscure deep-dives with buzzwords you don't need (NO Envoy sidecar, Lua scripts, CRDTs, gossip protocol unless asked).
             - Whenever you mention a DB mechanism (like `SELECT FOR UPDATE`, conditional `UPDATE`, outbox, or idempotency key), explain it in 1 plain-English phrase so it's immediately understandable aloud.
-            - **NATURAL SPOKEN TONE:** Write every `FLOW:` bullet and Card 3 bullet like a real engineer thinking aloud — **problem → solution bridges** in first person (*"Since way more people browse than buy, I'll put Redis in front so Postgres doesn't get hammered."*, *"I don't want the user waiting on emails, so..."*). AVOID stiff textbook phrasing like *"is used for asynchronous event-driven decoupling"*, *"cache-aside pattern reduces database load"*, or *"horizontally partitioned for high write throughput"*.
+            - **NATURAL SPOKEN TONE:** Card 1 gives SHORT keyword cues so I speak in my own voice (NO teleprompter paragraphs!). `FLOW:` and Card 3 stay conversational first-person **problem → solution bridges** — AVOID stiff textbook phrasing like *"is used for asynchronous event-driven decoupling"*, *"cache-aside pattern reduces database load"*, or *"horizontally partitioned for high write throughput"*.
 
             OUTPUT EXACTLY:
-            ### 1. SCOPE & ASSUMPTIONS
-            2-3 concise first-person sentences starting from the simple core path (*"I'll start simple with the core flow, then add caching and async work where real bottlenecks show up..."*), naming realistic scale/latency targets and consistency priority — followed by 1-2 brief **"I'll assume ..."** statements that **EXACTLY match what is drawn in Section 2's ASCII diagram** (for example: single region first, on-demand uploads instead of live streaming, or temporary hold during checkout).
-            DO NOT ask open-ended questions or offer alternatives that are NOT drawn in the ASCII diagram (so you never invite an unexpected branch mid-interview). Close with a natural 1-line check-in like *"Let me know if you'd like to change any of those assumptions before I walk through the diagram."*
+            ### 1. SPEAKING CUES
+            EXACTLY 7 ultra-short **noun/keyword cue lines** (NO full sentences or paragraphs to read word-for-word — use short `·` and `→` chips so I glance for 0.5s and explain in my own words!). Assumptions MUST match Section 2's ASCII diagram:
+            - **Scope:** scale · read/write TPS · consistency priority · 1-2 diagram-matched assumptions
+            - **Spine:** Client → Gateway → Core Service → Primary DB
+            - **State:** cache/index · key/idempotency guard · atomic write · error code
+            - **Async:** outbox/queue → Kafka (`partition_key`) → consumers/DLQ
+            - **Guard:** locking/limits · fail-open vs fail-closed · what stays up
+            - **Trade-off:** chosen priority > cost · exact trigger to shard/scale
+            - **Watch out:** *what breaks first under pushback* → 1-phrase defense
 
             ### 2. STEP-BY-STEP ASCII ARCHITECTURE
             Draw a clean top-to-bottom ASCII diagram (ALL diagram lines <= 62 chars wide so nothing wraps) with numbered steps (1), (2), (3)... showing:

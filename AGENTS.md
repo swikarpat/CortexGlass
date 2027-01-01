@@ -437,6 +437,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Decision**: Appended a compact 6-rule `KEY FUNDAMENTALS FOR FOLLOW-UPS` block inside `buildSystemInstruction(mode: .systemDesign)` in `SpatialHUD.swift` covering cache stampede defense, per-operation CP vs. AP consistency, consistent hashing with virtual nodes, cursor pagination + JWT vs. session ID auth, normalized-default + B-tree/hash/compound indexing, and decision-driven rough math + SSE/WebSocket reconnect jitter. Instructed Gemini to weave in **only the 1–2 items that genuinely apply** in casual first-person speech (never as a textbook checklist). Left `Opt + 1` and `Opt + 2` untouched.
 * **Engineering Rationale**: Addresses the most common senior-level probing follow-up questions without bloating `Opt + 1` / `Opt + 2` or altering the 3-card layout and natural spoken delivery style established in `ADR-050`.
 
+### ADR-061: 6-Beat Noun-Cue Speaking Card (`Opt + 3`), Scale Consistency & Diagram Numbering Match
+* **Status**: Accepted & Implemented
+* **Decision**: Renamed `.systemDesign` Card 1 from `📐 Scope & Assumptions` to `🧭 Speaking Cues` (`cardMeta` + `### 1. SPEAKING CUES`) and converted it from scripted paragraphs to **7 ultra-short noun/keyword cue lines** (`Scope`, `Spine`, `State`, `Async`, `Guard`, `Trade-off`, plus `Watch out` for *"what breaks first?"* pushback). Added two strict guardrails in `.systemDesign`: **Consistency Check** (never claim a single Postgres instance handles `50k` write TPS or waits until `10 TB` when write/hot-row contention breaks first) and **Numbering Match** (every `(N)` bullet in `FLOW:` must appear in the ASCII diagram, applied to both initial and follow-up templates).
+* **Engineering Rationale**: Reading full sentences verbatim sounds scripted on camera; glancing at short `·`/`→` noun chips lets the candidate speak naturally in their own words while eliminating scale contradictions and orphan `(N)` labels under Staff-level probing.
+
 ---
 
 ## 5. Build & Compilation Commands & Non-IDE Launching
