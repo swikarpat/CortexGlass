@@ -448,9 +448,14 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Engineering Rationale**: Unstyled cramped ASCII blended boxes, arrows, and step numbers together under live interview glance stress. Color-distinguished `[ Component ]` pills, `(N)` badges, and spacious vertical lanes make the diagram effortless to scan in one second while keeping monospace alignment intact.
 
 ### ADR-063: Compact Horizontal-Spread ASCII Layout (Keep Color Pills, Minimize Scrolling)
-* **Status**: Accepted & Implemented
+* **Status**: Accepted & Implemented *(superseded by ADR-064)*
 * **Decision**: Kept the `ADR-062` violet `[ Component ]` pills and amber `(N)` step badges, tightened `.arch-pre` to `font-size: 11px; line-height: 1.44; padding: 10px 12px`, removed blank `|` spacer lines from the `.systemDesign` ASCII prompt/example, and shifted side branches horizontally left/right of the main spine (`<= 12–14` lines tall, `<= 72` chars wide — cutting diagram height roughly in half while keeping every arrow labeled and `(1)`–`(8)` matched to `FLOW:`).
 * **Engineering Rationale**: Preserves the instant visual contrast of color-coded boxes and step numbers while fitting the architecture diagram alongside `Speaking Cues` and `FLOW:` with minimal vertical scrolling.
+
+### ADR-064: Revert ASCII Architecture Prompt & Styling to Commit `3c15814`
+* **Status**: Accepted & Implemented *(supersedes ADR-062 and ADR-063)*
+* **Decision**: Restored `SpatialHUD.swift` byte-for-byte to commit `3c1581472e43a51fcb4ed925676b9244038fa7eb`, removing `.arch-pre` / `.arch-box` / `.arch-step`, `highlightArchitecture(_:)`, `highlightArchJS`, and the `ADR-062`/`ADR-063` ASCII layout prompt edits while preserving `ADR-061` (`🧭 Speaking Cues`, Consistency Check, Numbering Match), `ADR-060` (fundamentals guardrail), `ADR-059` (`Opt + 2` Auto-Watch), `ADR-058` (`FLOW:` fix + Daylight-only), and all earlier ADRs intact.
+* **Engineering Rationale**: Plain monochrome `<pre><code>` ASCII from `3c15814` looks cleaner and less distracting during live interviews than colored pills/badges inside monospace diagrams.
 
 ---
 
