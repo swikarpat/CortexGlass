@@ -447,6 +447,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Decision**: Added zero-width-shift monospace highlighting for ASCII diagrams in both Swift (`highlightArchitecture(_:)`) and live streaming JS (`highlightArchJS`): `.arch-box` renders `[ Main Component ]` in bold violet pills (`box-shadow`, 0px horizontal shift so vertical `|` columns stay aligned), `.arch-step` renders `(1)`, `(2a)`, `(5b)` step badges in bold amber pills, and `.arch-pre` bumps readability (`12px`, `line-height: 1.62`, slate `#334155` base). Upgraded the `.systemDesign` ASCII prompt & few-shot example with blank `|` spacer lines, zero diagonal `\` slashes, and slightly richer plain-English edge labels (`<= 62` chars/line, exact `(1)`–`(8)` parity with `FLOW:`). `Copy Architecture` continues copying plain-text ASCII via `window.__rawCopyText` (no HTML tags).
 * **Engineering Rationale**: Unstyled cramped ASCII blended boxes, arrows, and step numbers together under live interview glance stress. Color-distinguished `[ Component ]` pills, `(N)` badges, and spacious vertical lanes make the diagram effortless to scan in one second while keeping monospace alignment intact.
 
+### ADR-063: Compact Horizontal-Spread ASCII Layout (Keep Color Pills, Minimize Scrolling)
+* **Status**: Accepted & Implemented
+* **Decision**: Kept the `ADR-062` violet `[ Component ]` pills and amber `(N)` step badges, tightened `.arch-pre` to `font-size: 11px; line-height: 1.44; padding: 10px 12px`, removed blank `|` spacer lines from the `.systemDesign` ASCII prompt/example, and shifted side branches horizontally left/right of the main spine (`<= 12–14` lines tall, `<= 72` chars wide — cutting diagram height roughly in half while keeping every arrow labeled and `(1)`–`(8)` matched to `FLOW:`).
+* **Engineering Rationale**: Preserves the instant visual contrast of color-coded boxes and step numbers while fitting the architecture diagram alongside `Speaking Cues` and `FLOW:` with minimal vertical scrolling.
+
 ---
 
 ## 5. Build & Compilation Commands & Non-IDE Launching

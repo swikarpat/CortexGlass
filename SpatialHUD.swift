@@ -1358,41 +1358,25 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
             - **Watch out:** *what breaks first under pushback* → 1-phrase defense
 
             ### 2. STEP-BY-STEP ASCII ARCHITECTURE
-            Draw a clean, airy, easy-to-scan top-to-bottom ASCII diagram (ALL diagram lines <= 62 chars wide so nothing wraps) with:
-            - Every main component clearly wrapped in `[ Component Name ]` with blank `|` spacer lines above/below so boxes never feel cramped.
-            - Short plain-English action text on each numbered arrow (`(1) HTTPS checkout + idempotency key`, `(2) Read hot cache (~1ms)`, `(5a) Atomic UPDATE (qty >= 1)`) — descriptive enough to understand at a glance, NO diagonal `\\` slashes or tangled crossings.
-            - Explicit Allow vs Reject branch (e.g., Sold Out `409` / `429`) and **Kafka** (with partition key) -> downstream consumers + DLQ where async updates apply.
+            Draw a **COMPACT horizontal-friendly** ASCII diagram (MAX ~12–14 lines tall, ALL lines <= 72 chars wide so it fits in ONE screen without scrolling!).
+            - **NO blank `|` spacer lines** and **NO diagonal `\\` slashes** — spread side branches horizontally left/right of the main spine.
+            - Wrap every main component in `[ Component Name ]` and keep short clear edge text on every numbered arrow (`(1) HTTPS + idempotency key`, `(2) ~1ms read`, `(5a) qty >= 1`, `(5b) 0 rows`).
+            - Every `(N)` in `FLOW:` MUST match an `(N)` drawn in the diagram.
             Right below the diagram (inside the SAME code block), leave 1 blank line, write plain literal `FLOW:` (NO `**` around `FLOW:` and NO closing triple-backticks before `FLOW:`), and add 1 natural first-person **problem → solution** bullet per numbered step (`- **(N) Short Title:** Since ..., I'll ... so ...`). Keep EVERY step title to **MAX 2 words** (e.g., `API Gateway`, `Redis Read`, `Atomic Write` — no `&`, `/`, or `+` stuffing extra words).
             ```
-            [ Client (Web / App / POS) ]
-               |
-               | (1) HTTPS request + idempotency key
-               v
-            [ API Gateway ]
-               |
-               | (2) Check hot cache (~1ms) -----> [ Redis Cache ]
-               |                                       |
-               |                                       | (3) Cache miss
-               |                                       v
-               |                                   [ Read Replica / ES ]
-               |
-               | (4) Validate & reserve item
-               v
-            [ Core Service ]
-               |
-               | (5a) Atomic UPDATE (qty >= 1) --> [ Postgres Primary ]
-               |                                       |
-               | (5b) 0 rows left -> 409 Sold Out      | (6) Same-TX outbox
-               v                                       v
-            [ Error Response ]                     [ Outbox Relay ]
-                                                       |
-                                                       | (7) Key: sku_id
-                                                       v
-                                                   [ Kafka Cluster ]
-                                                       |
-                                                       | (8) Async + DLQ
-                                                       v
-                                                   [ Search / Alerts ]
+            [ Client/POS ] --(1) HTTPS + idempotency--> [ API Gateway ]
+                                                              |
+            [ Replica/ES ] <--(3) miss-- [ Redis ] <--(2) ~1ms+
+                                                              |
+                                                       (4) reserve
+                                                              v
+            [ 409 Sold Out ] <--(5b) 0 rows-- [ Core Service ]
+                                                     | (5a) qty >= 1
+                                                     v
+            [ Outbox Relay ] <--(6) same-TX-- [ Postgres Primary ]
+                   | (7) key: sku_id
+                   v
+            [ Kafka Cluster ] --(8) async + DLQ--> [ Search / Alerts ]
 
             FLOW:
             - **(1) API Gateway:** First, requests hit the API Gateway with an idempotency key so retries never double-charge or double-deduct stock.
@@ -2041,7 +2025,7 @@ struct PythonSyntaxHighlighter {
         .speech-bullets li { position: relative; padding-left: 20px; font-size: 13.5px; line-height: 1.55; color: var(--speech-text); }
         .speech-bullets li::before { content: "●"; position: absolute; left: 2px; top: 0px; color: var(--accent); font-size: 11px; }
         pre { background: var(--code-bg); border: 1px solid var(--code-border); border-radius: 8px; padding: 12px 14px; overflow-x: auto; font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace; font-size: 11.5px; line-height: 1.48; color: var(--code-text); }
-        pre.arch-pre { font-size: 12px; line-height: 1.62; padding: 14px 16px; color: #334155; }
+        pre.arch-pre { font-size: 11px; line-height: 1.44; padding: 10px 12px; color: #334155; }
         .arch-box { color: #5b21b6; background: rgba(124, 58, 237, 0.11); box-shadow: 0 0 0 1px rgba(124, 58, 237, 0.30); border-radius: 3px; font-weight: 700; }
         .arch-step { color: #b45309; background: rgba(217, 119, 6, 0.14); box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.30); border-radius: 3px; font-weight: 700; }
         .inline-code { font-family: 'SF Mono', Menlo, monospace; font-size: 11.5px; padding: 1px 5px; border-radius: 4px; background: var(--hk-bg); border: 1px solid var(--hk-border); color: var(--code-text); }
