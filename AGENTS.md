@@ -432,6 +432,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Decision**: Added a background `DispatchSourceTimer` (`startScreenWatchTimer()`, 2.0s interval) in `SpatialHUD.swift` that runs strictly when `isSessionRecording && currentMode == .coding && !isSolving`. Uses `sharingType = .none` + `excludingWindows` directly (zero `panel.alphaValue = 0` flicker), compares a 64×36 grayscale thumbnail (`computeThumb` / `thumbMAD`) so it only runs Vision OCR + JPEG resize when the screen **settled** (`tickDiff <= 2.5`) **and** changed meaningfully (`savedDiff >= 6.0`, skipping blinking cursors/small edits/blur). Labels distinct views chronologically (`--- [VIEW N] ---`, instructing Gemini to trust the newest view on re-opened/edited files), caps rolling OCR at `25,000` chars (trimmed at `[VIEW ` boundaries), bumps `maxCapturedPages` from `4` → `6` (keeping Page 1 pinned + latest 5 changed views), keeps manual `Opt + S` pinning intact, and bumps `autoWatchEpoch` on `Opt + Return` and `Opt + R` to discard any stale in-flight frame.
 * **Engineering Rationale**: Covers multi-file case-study bug-fixing rounds (description + failing tests + 2–3+ source files) automatically without requiring repeated `Opt + S` taps, while staying off in `Opt + 1 / 3` and avoiding heavy multi-megabyte screenshot payloads or HUD flicker.
 
+### ADR-060: Selective System Design Fundamentals Guardrail (`Opt + 3` Only)
+* **Status**: Accepted & Implemented
+* **Decision**: Appended a compact 6-rule `KEY FUNDAMENTALS FOR FOLLOW-UPS` block inside `buildSystemInstruction(mode: .systemDesign)` in `SpatialHUD.swift` covering cache stampede defense, per-operation CP vs. AP consistency, consistent hashing with virtual nodes, cursor pagination + JWT vs. session ID auth, normalized-default + B-tree/hash/compound indexing, and decision-driven rough math + SSE/WebSocket reconnect jitter. Instructed Gemini to weave in **only the 1–2 items that genuinely apply** in casual first-person speech (never as a textbook checklist). Left `Opt + 1` and `Opt + 2` untouched.
+* **Engineering Rationale**: Addresses the most common senior-level probing follow-up questions without bloating `Opt + 1` / `Opt + 2` or altering the 3-card layout and natural spoken delivery style established in `ADR-050`.
+
 ---
 
 ## 5. Build & Compilation Commands & Non-IDE Launching

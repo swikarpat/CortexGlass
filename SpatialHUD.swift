@@ -1209,6 +1209,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
             6. Real-Time Updates (chat/progress): Start with polling -> SSE (1-way) -> WebSockets (2-way) + Pub/Sub (consistent routing for stateful docs).
             7. Multi-Step Workflows (hours/days): Durable workflow engine (Temporal / AWS Step Functions) instead of hand-rolled cron/status columns.
             8. Proximity Search (Uber/Yelp): Built-in geo index (PostGIS / Redis Geo / Elasticsearch geo); skip if <1,000 rows.
+
+            KEY FUNDAMENTALS FOR FOLLOW-UPS (weave in ONLY the 1-2 that genuinely apply, phrased casually in first person — NEVER dump a textbook checklist or recite all of these):
+            - Cache Stampede: If a hot key expires under heavy traffic, mention one refresher at a time (single-flight) or refreshing slightly early so Postgres doesn't get hammered.
+            - Per-Operation Consistency: Never call the whole system "AP" — say which step MUST stay strictly consistent (payments, seats, inventory, privacy) vs. what can lag briefly (feeds, likes, search).
+            - Consistent Hashing: Only if scaling nodes/shards or chat servers comes up — explain `hash % N` moves almost everything on resize, so a ring with virtual nodes keeps moves small.
+            - API Pagination & Auth: Use cursor pagination (`timestamp`/`id`) on shifting feeds instead of page numbers; note JWT (no DB lookup, harder to revoke) vs. session ID (DB lookup, instant revoke) when relevant.
+            - Data Model & Indexes: Default to normalized Postgres tables (denormalize only when big joins hurt); use B-tree for exact + range queries, hash for exact only, and compound indexes matching filter/sort order.
+            - Numbers & Reconnects: Do quick round math only when it changes the design (`~100K sec/day`, `~1 ms` in-DC vs `tens of ms` cross-region, `~10K` indexed DB QPS vs `~100K+` Redis; don't shard just for 1-2 TB on disk). Add random jitter/backoff so dropped SSE/WebSocket clients don't slam one server at once.
             """
         } else if mode == .behavioralProjects {
             let vault = loadContextVault()
