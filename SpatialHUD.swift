@@ -472,7 +472,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
     var capturedPageImages: [Data] = []
     var capturedPageOCR: String = ""
     var lastCapturedImageHash: Int?
-    let maxCapturedPages = 4
+    let maxCapturedPages = 6
+    let maxCapturedOCRChars = 25_000
+    var viewCounter: Int = 1
+    var screenWatchTimer: DispatchSourceTimer?
+    var autoWatchEpoch: UInt64 = 0
+    var isAutoWatchBusy: Bool = false
+    var lastWatchTickThumb: [UInt8]? = nil
+    var lastSavedWatchThumb: [UInt8]? = nil
+    var autoCapturedViewCount: Int = 0
     var screenDebounceWorkItem: DispatchWorkItem?
     let visionQueue = DispatchQueue(label: "com.swikar.vision.diff", qos: .userInteractive)
 
@@ -551,6 +559,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
     func resetRound() {
         GeminiRESTEngine.shared.cancel()
         stopChunkTimer()
+        stopScreenWatchTimer()
+        autoWatchEpoch &+= 1
+        isAutoWatchBusy = false
         questionBuffer = ""
         isSessionRecording = false
         hasShownAnswer = false
@@ -576,6 +587,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         capturedPageImages.removeAll()
         capturedPageOCR = ""
         lastCapturedImageHash = nil
+        lastWatchTickThumb = nil
+        lastSavedWatchThumb = nil
+        viewCounter = 1
+        autoCapturedViewCount = 0
         screenDebounceWorkItem?.cancel()
         if let files = try? FileManager.default.contentsOfDirectory(atPath: "/tmp") {
             for f in files where f.hasPrefix("cortex_audio_") && f.hasSuffix(".wav") {
@@ -943,27 +958,53 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         return (joined, items.count)
     }
 
-    func captureScreenContext() async -> ScreenSnapshot {
+    nonisolated static func computeThumb(from cgImage: CGImage, w: Int = 64, h: Int = 36) -> [UInt8]? {
+        var buf = [UInt8](repeating: 0, count: w * h)
+        guard let ctx = CGContext(
+            data: &buf, width: w, height: h,
+            bitsPerComponent: 8, bytesPerRow: w,
+            space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ) else { return nil }
+        ctx.interpolationQuality = .low
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return buf
+    }
+
+    nonisolated static func thumbMAD(_ a: [UInt8], _ b: [UInt8]) -> Float {
+        guard a.count == b.count, !a.isEmpty else { return 255.0 }
+        var total = 0
+        for i in 0..<a.count {
+            total += abs(Int(a[i]) - Int(b[i]))
+        }
+        return Float(total) / Float(a.count)
+    }
+
+    func captureScreenContext(hidePanel: Bool = true) async -> ScreenSnapshot {
         guard CGPreflightScreenCaptureAccess() else {
             print("⚠️ Screen recording permission not yet granted in System Settings.")
             return ScreenSnapshot(ocrText: "", jpegData: nil, lineCount: 0)
         }
 
-        // Guarantee 100% Zero HUD Self-Capture:
-        // Temporarily set HUD alphaValue = 0 so macOS WindowServer renders ONLY the background/CoderPad
-        let savedAlpha = await MainActor.run { () -> CGFloat in
-            let current = self.panel.alphaValue
-            self.panel.alphaValue = 0
-            return current
+        // Manual Opt+S / Opt+Return hides alpha briefly for extra safety;
+        // silent background Auto-Watch relies on sharingType=.none + excludingWindows (zero flicker!).
+        var savedAlpha: CGFloat = 1.0
+        if hidePanel {
+            savedAlpha = await MainActor.run { () -> CGFloat in
+                let current = self.panel.alphaValue
+                self.panel.alphaValue = 0
+                return current
+            }
         }
 
         do {
-            // 25ms yield allows macOS WindowServer compositor to refresh backing framebuffer
-            try? await Task.sleep(nanoseconds: 25_000_000)
+            if hidePanel {
+                try? await Task.sleep(nanoseconds: 25_000_000)
+            }
 
             let c = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             guard let d = c.displays.first else {
-                await MainActor.run { self.panel.alphaValue = savedAlpha }
+                if hidePanel { await MainActor.run { self.panel.alphaValue = savedAlpha } }
                 return ScreenSnapshot(ocrText: "", jpegData: nil, lineCount: 0)
             }
             let myPID = ProcessInfo.processInfo.processIdentifier
@@ -976,9 +1017,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
 
             let img = try await SCScreenshotManager.captureImage(contentFilter: f, configuration: cfg)
 
-            // Immediately restore HUD window to exact prior alpha (preserves stealth Opt+Z state too)
-            await MainActor.run {
-                self.panel.alphaValue = savedAlpha
+            if hidePanel {
+                await MainActor.run {
+                    self.panel.alphaValue = savedAlpha
+                }
             }
 
             let jpegData = AppDelegate.encodeResizedJPEG(from: img)
@@ -991,10 +1033,109 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
             let formatted = AppDelegate.formatSortedOCR(results: req.results ?? [])
             return ScreenSnapshot(ocrText: formatted.text, jpegData: jpegData, lineCount: formatted.lineCount)
         } catch {
-            await MainActor.run {
-                self.panel.alphaValue = savedAlpha
+            if hidePanel {
+                await MainActor.run {
+                    self.panel.alphaValue = savedAlpha
+                }
             }
             return ScreenSnapshot(ocrText: "", jpegData: nil, lineCount: 0)
+        }
+    }
+
+    func startScreenWatchTimer() {
+        stopScreenWatchTimer()
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        timer.schedule(deadline: .now() + 2.5, repeating: 2.0)
+        timer.setEventHandler { [weak self] in
+            Task { @MainActor [weak self] in
+                await self?.tickAutoScreenWatch()
+            }
+        }
+        screenWatchTimer = timer
+        timer.resume()
+    }
+
+    func stopScreenWatchTimer() {
+        screenWatchTimer?.cancel()
+        screenWatchTimer = nil
+    }
+
+    @MainActor
+    private func tickAutoScreenWatch() async {
+        // Scoped strictly to Opt + 2 (Coding / Repo Bug-Fix) while continuous listening is ON and idle.
+        guard isSessionRecording, currentMode == .coding, !isSolving, !isAutoWatchBusy else { return }
+        guard CGPreflightScreenCaptureAccess() else { return }
+        isAutoWatchBusy = true
+        let epoch = autoWatchEpoch
+        defer { isAutoWatchBusy = false }
+
+        do {
+            let c = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            guard let d = c.displays.first else { return }
+            let myPID = ProcessInfo.processInfo.processIdentifier
+            let f = SCContentFilter(display: d, excludingWindows: c.windows.filter { $0.owningApplication?.processID == myPID })
+            let cfg = SCStreamConfiguration()
+            cfg.width = Int(d.width)
+            cfg.height = Int(d.height)
+            cfg.showsCursor = false
+
+            // Zero-flicker frame grab (relies on sharingType=.none + excludingWindows; verified 0 px on macOS 27.3.1)
+            let img = try await SCScreenshotManager.captureImage(contentFilter: f, configuration: cfg)
+            guard self.autoWatchEpoch == epoch, self.isSessionRecording, self.currentMode == .coding, !self.isSolving else { return }
+
+            guard let thumb = AppDelegate.computeThumb(from: img) else { return }
+            let prevTick = self.lastWatchTickThumb
+            self.lastWatchTickThumb = thumb
+
+            // 1. Wait for screen to settle (ignore mid-scroll / animations / tab switch blur)
+            if let prev = prevTick {
+                let tickDiff = AppDelegate.thumbMAD(prev, thumb)
+                if tickDiff > 2.5 {
+                    return
+                }
+            } else {
+                // First tick establishes baseline without double-capturing startup screen
+                self.lastSavedWatchThumb = thumb
+                return
+            }
+
+            // 2. Skip unchanged screens (blinking cursor, clock, minor keystrokes)
+            if let saved = self.lastSavedWatchThumb {
+                let savedDiff = AppDelegate.thumbMAD(saved, thumb)
+                if savedDiff < 6.0 {
+                    return
+                }
+            }
+
+            let req = VNRecognizeTextRequest()
+            req.recognitionLevel = .accurate
+            req.usesLanguageCorrection = false
+            try VNImageRequestHandler(cgImage: img, options: [:]).perform([req])
+            let formatted = AppDelegate.formatSortedOCR(results: req.results ?? [])
+            guard formatted.lineCount >= 3, !formatted.text.isEmpty else { return }
+
+            let jpegData = AppDelegate.encodeResizedJPEG(from: img)
+            guard self.autoWatchEpoch == epoch, self.isSessionRecording, self.currentMode == .coding, !self.isSolving else { return }
+
+            let prevLen = self.capturedPageOCR.count
+            let prevImgs = self.capturedPageImages.count
+            let snap = ScreenSnapshot(ocrText: formatted.text, jpegData: jpegData, lineCount: formatted.lineCount)
+            self.appendCapturedSnapshot(snap)
+            self.lastSavedWatchThumb = thumb
+
+            if self.capturedPageOCR.count != prevLen || self.capturedPageImages.count != prevImgs {
+                self.autoCapturedViewCount += 1
+                if !self.hasShownAnswer && !self.isSolving {
+                    self.renderRecordingHUD()
+                } else {
+                    let count = self.capturedPageImages.count
+                    let liveSuffix = " • 🎙️ Live • 📸 \(count)p"
+                    _ = try? await self.webView.evaluateJavaScript("(function(){var el=document.getElementById('footer-left'); if(el){var base=el.textContent.split(' • 🎙️ Live')[0]; el.textContent=base+'\(liveSuffix)';}})();")
+                }
+                print("👀 Auto-Watch captured view #\(self.viewCounter) (\(self.capturedPageImages.count)/\(self.maxCapturedPages) JPEGs, \(self.capturedPageOCR.count) chars OCR)")
+            }
+        } catch {
+            // Silently ignore transient capture errors during background ticks
         }
     }
 
@@ -1094,7 +1235,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         let screenBlock = screenContext.isEmpty ? "(No OCR text detected)" : screenContext
         let visionNote: String
         if imageCount > 1 {
-            visionNote = "\nNOTE: \(imageCount) live screenshots are attached in scroll order (page 1 first; latest screenshot is the current view). Inspect them directly for full problem statements, superscripts (e.g. 10^5), diagrams, whiteboard arrows, tables, indentation, highlighting, and error messages."
+            visionNote = "\nNOTE: \(imageCount) live screenshots are attached in capture order (page 1 first; latest screenshot is the current view). OCR views labeled `[VIEW N]` are chronological — if the same file appears more than once, trust the highest/newest VIEW number. Inspect screenshots directly for full problem statements, superscripts (e.g. 10^5), diagrams, whiteboard arrows, tables, indentation, highlighting, and error messages."
         } else if imageCount == 1 {
             visionNote = "\nNOTE: A live screenshot of the screen is attached alongside the OCR text. Inspect it directly for diagrams, whiteboard arrows, tables, superscripts, code indentation, highlighting, and error messages."
         } else {
@@ -1327,8 +1468,25 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         if !newLines.contains(where: { !existingSet.contains($0) }) {
             return existing
         }
-        let sep = matchCount == 0 ? "\n--- NEXT CAPTURED VIEW ---\n" : "\n"
-        return exTrim + sep + newLines.joined(separator: "\n")
+        let sep: String
+        if matchCount == 0 {
+            viewCounter += 1
+            sep = "\n--- [VIEW \(viewCounter)] ---\n"
+        } else {
+            sep = "\n"
+        }
+        var merged = exTrim + sep + newLines.joined(separator: "\n")
+        if merged.count > maxCapturedOCRChars {
+            let tail = String(merged.suffix(maxCapturedOCRChars))
+            if let viewMarker = tail.range(of: "\n--- [VIEW ") {
+                merged = String(tail[viewMarker.lowerBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            } else if let nl = tail.firstIndex(of: "\n") {
+                merged = String(tail[tail.index(after: nl)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            } else {
+                merged = tail
+            }
+        }
+        return merged
     }
 
     @MainActor
@@ -1381,6 +1539,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         capturedPageImages.removeAll()
         capturedPageOCR = ""
         lastCapturedImageHash = nil
+        lastWatchTickThumb = nil
+        lastSavedWatchThumb = nil
+        viewCounter = 1
+        autoCapturedViewCount = 0
         audioQueue.sync {
             audioSamples = preRollBuffer
             preRollBuffer.removeAll()
@@ -1388,6 +1550,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
             silenceDuration = 0
         }
         startChunkTimer()
+        startScreenWatchTimer()
 
         self.updateBorder()
         self.renderRecordingHUD()
@@ -1481,13 +1644,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
                 print("⏱️ [\(String(format: "%.3f", Date().timeIntervalSince(t0)))s] Whisper: No new audio this turn (earlier ctx: \(earlierTranscript.count) chars, took \(String(format: "%.3f", whisperRes.dur))s)")
             }
 
-            // Merge final current screen with any pages stitched via repeated Opt + S taps
+            // Merge final current screen with any pages captured manually or by Opt+2 Auto-Watch
+            self.autoWatchEpoch &+= 1
             self.appendCapturedSnapshot(screenRes.snapshot)
             let turnImages = self.capturedPageImages
             let turnOCR = self.capturedPageOCR
             self.capturedPageImages.removeAll()
             self.capturedPageOCR = ""
             self.lastCapturedImageHash = nil
+            self.lastWatchTickThumb = nil
+            self.lastSavedWatchThumb = nil
+            self.viewCounter = 1
+            self.autoCapturedViewCount = 0
 
             let screenContext = turnOCR.isEmpty ? self.lastScreenText : turnOCR
             let imgBytes = turnImages.reduce(0) { $0 + $1.count }
