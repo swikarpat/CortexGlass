@@ -442,6 +442,11 @@ The system suppresses stray `Option + Key` combinations at the OS level to elimi
 * **Decision**: Renamed `.systemDesign` Card 1 from `📐 Scope & Assumptions` to `🧭 Speaking Cues` (`cardMeta` + `### 1. SPEAKING CUES`) and converted it from scripted paragraphs to **7 ultra-short noun/keyword cue lines** (`Scope`, `Spine`, `State`, `Async`, `Guard`, `Trade-off`, plus `Watch out` for *"what breaks first?"* pushback). Added two strict guardrails in `.systemDesign`: **Consistency Check** (never claim a single Postgres instance handles `50k` write TPS or waits until `10 TB` when write/hot-row contention breaks first) and **Numbering Match** (every `(N)` bullet in `FLOW:` must appear in the ASCII diagram, applied to both initial and follow-up templates).
 * **Engineering Rationale**: Reading full sentences verbatim sounds scripted on camera; glancing at short `·`/`→` noun chips lets the candidate speak naturally in their own words while eliminating scale contradictions and orphan `(N)` labels under Staff-level probing.
 
+### ADR-062: Color-Coded, Airy ASCII Architecture Diagrams (`Opt + 3`)
+* **Status**: Accepted & Implemented
+* **Decision**: Added zero-width-shift monospace highlighting for ASCII diagrams in both Swift (`highlightArchitecture(_:)`) and live streaming JS (`highlightArchJS`): `.arch-box` renders `[ Main Component ]` in bold violet pills (`box-shadow`, 0px horizontal shift so vertical `|` columns stay aligned), `.arch-step` renders `(1)`, `(2a)`, `(5b)` step badges in bold amber pills, and `.arch-pre` bumps readability (`12px`, `line-height: 1.62`, slate `#334155` base). Upgraded the `.systemDesign` ASCII prompt & few-shot example with blank `|` spacer lines, zero diagonal `\` slashes, and slightly richer plain-English edge labels (`<= 62` chars/line, exact `(1)`–`(8)` parity with `FLOW:`). `Copy Architecture` continues copying plain-text ASCII via `window.__rawCopyText` (no HTML tags).
+* **Engineering Rationale**: Unstyled cramped ASCII blended boxes, arrows, and step numbers together under live interview glance stress. Color-distinguished `[ Component ]` pills, `(N)` badges, and spacious vertical lanes make the diagram effortless to scan in one second while keeping monospace alignment intact.
+
 ---
 
 ## 5. Build & Compilation Commands & Non-IDE Launching

@@ -1358,38 +1358,52 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
             - **Watch out:** *what breaks first under pushback* → 1-phrase defense
 
             ### 2. STEP-BY-STEP ASCII ARCHITECTURE
-            Draw a clean top-to-bottom ASCII diagram (ALL diagram lines <= 62 chars wide so nothing wraps) with numbered steps (1), (2), (3)... showing:
-            - Client -> Load Balancer / API Gateway -> Core Service(s)
-            - Cache (Redis) / Primary DB (Postgres) / Search (ES) as relevant
-            - Explicit Allow vs Reject branch (e.g., Sold Out / HTTP 429 / error)
-            - **Kafka** (with topic/partition key where async updates apply) -> downstream consumers (Search Index, Notifications, Analytics, DLQ)
+            Draw a clean, airy, easy-to-scan top-to-bottom ASCII diagram (ALL diagram lines <= 62 chars wide so nothing wraps) with:
+            - Every main component clearly wrapped in `[ Component Name ]` with blank `|` spacer lines above/below so boxes never feel cramped.
+            - Short plain-English action text on each numbered arrow (`(1) HTTPS checkout + idempotency key`, `(2) Read hot cache (~1ms)`, `(5a) Atomic UPDATE (qty >= 1)`) — descriptive enough to understand at a glance, NO diagonal `\\` slashes or tangled crossings.
+            - Explicit Allow vs Reject branch (e.g., Sold Out `409` / `429`) and **Kafka** (with partition key) -> downstream consumers + DLQ where async updates apply.
             Right below the diagram (inside the SAME code block), leave 1 blank line, write plain literal `FLOW:` (NO `**` around `FLOW:` and NO closing triple-backticks before `FLOW:`), and add 1 natural first-person **problem → solution** bullet per numbered step (`- **(N) Short Title:** Since ..., I'll ... so ...`). Keep EVERY step title to **MAX 2 words** (e.g., `API Gateway`, `Redis Read`, `Atomic Write` — no `&`, `/`, or `+` stuffing extra words).
             ```
-            [ Client ]
-                | (1) HTTPS Request
-                v
-            [ API Gateway ] ---(2) Read Cache---> [ Redis ]
-                |                                     | (3) Miss
-                | (4) Reserve / Write                 v
-                v                              [ Read DB / ES ]
+            [ Client (Web / App / POS) ]
+               |
+               | (1) HTTPS request + idempotency key
+               v
+            [ API Gateway ]
+               |
+               | (2) Check hot cache (~1ms) -----> [ Redis Cache ]
+               |                                       |
+               |                                       | (3) Cache miss
+               |                                       v
+               |                                   [ Read Replica / ES ]
+               |
+               | (4) Validate & reserve item
+               v
             [ Core Service ]
-                |           \\
-                | (5a) OK    \\ (5b) Fail / Sold Out
-                v             v
-            [ Postgres DB ]  [ 409 / 429 Error ]
-                |
-                | (6) Outbox -> publish
-                v
-            [ Kafka (topic by key) ] --(7)--> [ Search / Alerts / Analytics ]
+               |
+               | (5a) Atomic UPDATE (qty >= 1) --> [ Postgres Primary ]
+               |                                       |
+               | (5b) 0 rows left -> 409 Sold Out      | (6) Same-TX outbox
+               v                                       v
+            [ Error Response ]                     [ Outbox Relay ]
+                                                       |
+                                                       | (7) Key: sku_id
+                                                       v
+                                                   [ Kafka Cluster ]
+                                                       |
+                                                       | (8) Async + DLQ
+                                                       v
+                                                   [ Search / Alerts ]
 
             FLOW:
-            - **(1) API Gateway:** First, requests hit the API Gateway so TLS, auth, and basic rate limits are handled in one place before traffic reaches our services.
+            - **(1) API Gateway:** First, requests hit the API Gateway with an idempotency key so retries never double-charge or double-deduct stock.
             - **(2) Redis Read:** Since way more people browse than buy, I'll put Redis in front (~1ms reads) so the primary DB doesn't get hammered.
-            - **(3) Cache Miss:** If Redis doesn't have the item yet, we'll read from the replica or Elasticsearch and cache it with a short TTL so the next request is fast.
-            - **(4) Atomic Write:** To stop two buyers grabbing the last unit at the same time, I'll run one conditional `UPDATE ... SET qty = qty - 1 WHERE qty >= 1` in Postgres so only one succeeds.
-            - **(5a/5b) Clear Outcome:** If the write succeeds, we confirm the order; if not, we immediately return Sold Out (`409`) or rate-limited (`429`) instead of leaving the user hanging.
-            - **(6) Outbox Publish:** So Postgres and Kafka never drift out of sync, I'll save the event to an outbox table in the same DB transaction and let a relay push it to Kafka (keyed by `order_id` or `sku`).
-            - **(7) Async Consumers:** I don't want checkout waiting on emails, search updates, or analytics, so background workers consume from Kafka — and anything that keeps failing goes to a DLQ.
+            - **(3) Cache Miss:** If Redis misses, we fetch from the read replica or Elasticsearch and cache it with a short TTL so the next view is fast.
+            - **(4) Core Service:** Next, the service validates the checkout payload and routes the write cleanly to Postgres.
+            - **(5a) Atomic Write:** To stop two buyers grabbing the last unit, I'll run one conditional `UPDATE ... SET qty = qty - 1 WHERE qty >= 1` in Postgres so only one succeeds.
+            - **(5b) Clear Reject:** If zero rows are affected, we immediately return `409 Sold Out` instead of leaving the user hanging.
+            - **(6) Outbox Relay:** So Postgres and Kafka never drift out of sync, I'll write the event into an outbox table in the same DB transaction and let a relay publish it.
+            - **(7) Kafka Topic:** The relay publishes to Kafka keyed by `sku_id` so every update for one item stays in exact order.
+            - **(8) Async Consumers:** Background workers update search, alerts, and analytics off the hot path — and anything that keeps failing goes to a DLQ.
             ```
 
             ### 3. CORE CHOICES & TRADE-OFFS
@@ -2027,6 +2041,9 @@ struct PythonSyntaxHighlighter {
         .speech-bullets li { position: relative; padding-left: 20px; font-size: 13.5px; line-height: 1.55; color: var(--speech-text); }
         .speech-bullets li::before { content: "●"; position: absolute; left: 2px; top: 0px; color: var(--accent); font-size: 11px; }
         pre { background: var(--code-bg); border: 1px solid var(--code-border); border-radius: 8px; padding: 12px 14px; overflow-x: auto; font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace; font-size: 11.5px; line-height: 1.48; color: var(--code-text); }
+        pre.arch-pre { font-size: 12px; line-height: 1.62; padding: 14px 16px; color: #334155; }
+        .arch-box { color: #5b21b6; background: rgba(124, 58, 237, 0.11); box-shadow: 0 0 0 1px rgba(124, 58, 237, 0.30); border-radius: 3px; font-weight: 700; }
+        .arch-step { color: #b45309; background: rgba(217, 119, 6, 0.14); box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.30); border-radius: 3px; font-weight: 700; }
         .inline-code { font-family: 'SF Mono', Menlo, monospace; font-size: 11.5px; padding: 1px 5px; border-radius: 4px; background: var(--hk-bg); border: 1px solid var(--hk-border); color: var(--code-text); }
         .code-container { background: var(--code-bg); border: 1px solid var(--code-border); border-radius: 8px; padding: 10px 0; overflow-x: auto; font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace; font-size: 12px; line-height: 1.55; color: var(--code-text); }
         .code-line { display: flex; align-items: baseline; padding: 1px 12px; min-height: 19px; }
@@ -2470,6 +2487,13 @@ struct PythonSyntaxHighlighter {
                 return { diag, flowTxt };
             }
 
+            function highlightArchJS(raw) {
+                return escapeHtmlJS(raw).replace(/(\\[[^\\[\\]\\n]+\\])|(\\(\\d+[a-z]?\\))/g, function(m, box) {
+                    if (box) return '<span class="arch-box">' + m + '</span>';
+                    return '<span class="arch-step">' + m + '</span>';
+                });
+            }
+
             function renderInlineJS(s) {
                 let esc = escapeHtmlJS(s);
                 esc = esc.replace(/\\*\\*([^*]+)\\*\\*/g, '<strong style="color: var(--accent); font-weight: 700;">$1</strong>');
@@ -2523,14 +2547,14 @@ struct PythonSyntaxHighlighter {
                         const split = window.__isDesign ? splitDesignFlowJS(code) : null;
                         if (split && split.flowTxt.length > 0) {
                             window.__rawCopyText = split.diag + "\\n\\nFLOW:\\n" + split.flowTxt;
-                            c2Slot.innerHTML = '<pre><code id="code-snippet">' + escapeHtmlJS(split.diag) + '</code></pre>' +
+                            c2Slot.innerHTML = '<pre class="arch-pre"><code id="code-snippet">' + highlightArchJS(split.diag) + '</code></pre>' +
                                 '<div class="speech-text" style="margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border);">' +
                                 '<div style="font-size: 10px; font-weight: 700; letter-spacing: 0.6px; color: var(--text-muted); margin-bottom: 6px;">STEP-BY-STEP FLOW</div>' +
                                 formatSpeechJS(split.flowTxt) + '</div>';
                         } else {
                             const cleanDiag = stripFenceLinesJS(code);
                             window.__rawCopyText = cleanDiag;
-                            c2Slot.innerHTML = '<pre><code id="code-snippet">' + escapeHtmlJS(cleanDiag) + "</code></pre>";
+                            c2Slot.innerHTML = '<pre class="arch-pre"><code id="code-snippet">' + highlightArchJS(cleanDiag) + "</code></pre>";
                         }
                     } else {
                         c2Slot.innerHTML = '<div class="speech-text">' + formatSpeechJS(code) + "</div>";
@@ -2703,6 +2727,33 @@ struct PythonSyntaxHighlighter {
         return (diag, flowTxt)
     }
 
+    static func highlightArchitecture(_ raw: String) -> String {
+        let escaped = escapeHtml(raw)
+        let pattern = #"(\[[^\[\]\n]+\])|(\(\d+[a-z]?\))"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return escaped }
+        let ns = escaped as NSString
+        let matches = regex.matches(in: escaped, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return escaped }
+        var out = ""
+        var cursor = 0
+        for m in matches {
+            if m.range.location > cursor {
+                out += ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor))
+            }
+            let token = ns.substring(with: m.range)
+            if m.range(at: 1).location != NSNotFound {
+                out += "<span class=\"arch-box\">\(token)</span>"
+            } else {
+                out += "<span class=\"arch-step\">\(token)</span>"
+            }
+            cursor = m.range.location + m.range.length
+        }
+        if cursor < ns.length {
+            out += ns.substring(from: cursor)
+        }
+        return out
+    }
+
     func buildCardSlots(mode: Mode, rawText: String) -> (speechHtml: String, codeSlotHtml: String, complexitySlotHtml: String, rawCode: String) {
         let (speech, code, complexity) = parseSections(raw: rawText)
         let speechHtml = speech.isEmpty ? "" : formatSpeechParagraphHTML(speech)
@@ -2719,7 +2770,7 @@ struct PythonSyntaxHighlighter {
                 copyText = "\(split.diagram)\n\nFLOW:\n\(split.flow)"
                 let flowHtml = formatSpeechParagraphHTML(split.flow)
                 codeSlotHtml = """
-                <pre><code id="code-snippet">\(escapeHtml(split.diagram))</code></pre>
+                <pre class="arch-pre"><code id="code-snippet">\(AppDelegate.highlightArchitecture(split.diagram))</code></pre>
                 <div class="speech-text" style="margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border);">
                     <div style="font-size: 10px; font-weight: 700; letter-spacing: 0.6px; color: var(--text-muted); margin-bottom: 6px;">STEP-BY-STEP FLOW</div>
                     \(flowHtml)
@@ -2728,7 +2779,7 @@ struct PythonSyntaxHighlighter {
             } else {
                 let cleanDiag = AppDelegate.stripFenceLines(code)
                 copyText = cleanDiag
-                codeSlotHtml = "<pre><code id=\"code-snippet\">\(escapeHtml(cleanDiag))</code></pre>"
+                codeSlotHtml = "<pre class=\"arch-pre\"><code id=\"code-snippet\">\(AppDelegate.highlightArchitecture(cleanDiag))</code></pre>"
             }
         } else {
             codeSlotHtml = "<div class=\"speech-text\">\(formatSpeechParagraphHTML(code))</div>"
